@@ -1,0 +1,105 @@
+// Puts it together: touch and keys in, the game moved on, the picture and the sound out.
+import { Vector3 } from 'three';
+import { Sim } from './sim.js';
+import { Look } from './look.js';
+import { T, TUNABLE } from './config.js';
+import { SPAWN, TREES, groundHeight } from './world.js';
+import * as snd from './audio.js';
+
+const $ = id => document.getElementById(id), clamp = (v, a, b) => Math.min(b, Math.max(a, v)), store = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* private window */ } } };
+const query = new URLSearchParams(location.search);
+if (query.has('tune')) { try { Object.assign(T, JSON.parse(store.get('quicksandTune') || '{}')); } catch (e) { /* start from the usual numbers */ } }
+
+const sim = new Sim(), look = new Look($('c'), sim);
+const cam = { yaw: SPAWN.yaw, pitch: 0.4, dist: 6.4, pos: new Vector3(), at: new Vector3(sim.p.x, 1.1, sim.p.z), near: 6.4, touched: 9 };
+
+// ---- touch: the left side walks, the jump button jumps, anywhere else turns the view, two fingers zoom ----
+const stick = { id: null, x0: 0, y0: 0, x: 0, y: 0 }, turning = new Map(), keys = new Set(); let press = false, held = false, pinch = 0;
+const R = () => clamp(Math.min(innerWidth, innerHeight) * 0.085, 44, 78);
+const drawStick = () => { const s = $('stick'), k = $('knob'), r = R(); s.style.width = s.style.height = r * 2 + 'px'; if (stick.id === null) { s.classList.remove('on'); s.style.left = s.style.top = ''; k.style.transform = ''; return; } s.classList.add('on'); s.style.left = stick.x0 - r + 'px'; s.style.top = stick.y0 - r + 'px'; k.style.transform = `translate(${stick.x * r}px,${stick.y * r}px)`; };
+const area = $('touch');
+area.addEventListener('pointerdown', e => {
+  snd.wake(); try { area.setPointerCapture(e.pointerId); } catch (err) { /* already gone */ }
+  if (e.pointerType !== 'mouse' && stick.id === null && e.clientX < innerWidth * 0.45 && e.clientY > innerHeight * 0.25) { stick.id = e.pointerId; stick.x0 = clamp(e.clientX, R() + 6, innerWidth); stick.y0 = clamp(e.clientY, 0, innerHeight - R() - 6); stick.x = stick.y = 0; moveStick(e); }
+  else { turning.set(e.pointerId, [e.clientX, e.clientY]); pinch = 0; }
+});
+function moveStick(e) { const r = R(); let x = (e.clientX - stick.x0) / r, y = (e.clientY - stick.y0) / r; const l = Math.hypot(x, y); if (l > 1) { stick.x0 += (x - x / l) * r * 0.25; stick.y0 += (y - y / l) * r * 0.25; x /= l; y /= l; } stick.x = x; stick.y = y; drawStick(); }
+area.addEventListener('pointermove', e => {
+  if (e.pointerId === stick.id) return moveStick(e);
+  const was = turning.get(e.pointerId); if (!was) return; const dx = e.clientX - was[0], dy = e.clientY - was[1]; turning.set(e.pointerId, [e.clientX, e.clientY]);
+  if (turning.size >= 2) { const [a, b] = [...turning.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (pinch) cam.dist = clamp(cam.dist * pinch / d, 3, 11); pinch = d; return; }
+  const k = 3.6 / Math.min(innerWidth, innerHeight); cam.yaw -= dx * k; cam.pitch = clamp(cam.pitch + dy * k * 0.7, 0.08, 1.25); cam.touched = 0;
+});
+const lift = e => { if (e.pointerId === stick.id) { stick.id = null; stick.x = stick.y = 0; drawStick(); } turning.delete(e.pointerId); pinch = 0; };
+for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) area.addEventListener(n, lift);
+area.addEventListener('wheel', e => { cam.dist = clamp(cam.dist * Math.exp(e.deltaY * 0.001), 3, 11); }, { passive: true });
+
+const jb = $('jump'), down = new Set();
+jb.addEventListener('pointerdown', e => { e.preventDefault(); snd.wake(); try { jb.setPointerCapture(e.pointerId); } catch (err) { /* already gone */ } down.add(e.pointerId); press = held = true; jb.classList.add('on'); });
+const release = e => { down.delete(e.pointerId); if (!down.size) { held = false; jb.classList.remove('on'); } };
+for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) jb.addEventListener(n, release);
+
+const mb = $('sound'); let quiet = store.get('quicksandQuiet') === '1'; const showSound = () => { mb.classList.toggle('off', quiet); mb.setAttribute('aria-pressed', String(!quiet)); snd.mute(quiet); }; showSound();
+mb.addEventListener('click', () => { quiet = !quiet; store.set('quicksandQuiet', quiet ? '1' : '0'); snd.wake(); showSound(); });
+
+const GO = { KeyW: [0, -1], ArrowUp: [0, -1], KeyS: [0, 1], ArrowDown: [0, 1], KeyA: [-1, 0], ArrowLeft: [-1, 0], KeyD: [1, 0], ArrowRight: [1, 0] };
+addEventListener('keydown', e => { if (e.target.tagName === 'INPUT' && e.code !== 'Space') return; snd.wake(); if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) { press = held = true; jb.classList.add('on'); } } else if (GO[e.code]) { e.preventDefault(); keys.add(e.code); } });
+addEventListener('keyup', e => { if (e.code === 'Space') { held = false; jb.classList.remove('on'); } keys.delete(e.code); });
+const letGo = () => { keys.clear(); down.clear(); held = press = false; stick.id = null; stick.x = stick.y = 0; turning.clear(); drawStick(); jb.classList.remove('on'); };
+addEventListener('blur', letGo);
+// Safari: no page zoom, no text loupe, no rubber-banding
+for (const n of ['gesturestart', 'gesturechange', 'dblclick', 'contextmenu', 'selectstart']) document.addEventListener(n, e => e.preventDefault());
+document.addEventListener('touchmove', e => { if (!e.target.closest || !e.target.closest('#tune')) e.preventDefault(); }, { passive: false });
+document.addEventListener('touchend', e => { if (!e.target.closest || !e.target.closest('#sound,#tune')) e.preventDefault(); snd.wake(); }, { passive: false });
+const fit = () => { look.resize(); drawStick(); }; addEventListener('resize', fit); addEventListener('orientationchange', () => setTimeout(fit, 250));
+
+// ---- the camera follows her, stays out of the hills and the trees, and never goes under the sand ----
+const want = new Vector3(), from = new Vector3();
+function follow(dt) {
+  const p = sim.p, v = Math.hypot(p.vx, p.vz); cam.touched += dt;
+  if (cam.touched > 1.4 && v > 0.7) { const side = Math.atan2(p.vx, p.vz) - cam.yaw; cam.yaw += Math.sin(side) * dt * 0.75 * Math.min(1, v / 3); }
+  const y = Math.max(p.y + sim.lag + 1.12, 0.42), k = 1 - Math.exp(-10 * dt); want.set(p.x, y, p.z); cam.at.x += (want.x - cam.at.x) * (1 - Math.exp(-14 * dt)); cam.at.z += (want.z - cam.at.z) * (1 - Math.exp(-14 * dt)); cam.at.y += (want.y - cam.at.y) * k;
+  const c = Math.cos(cam.pitch), dx = -Math.sin(cam.yaw) * c, dy = Math.sin(cam.pitch), dz = -Math.cos(cam.yaw) * c; let d = 0.8;
+  for (; d < cam.dist; d += 0.2) { from.set(cam.at.x + dx * d, cam.at.y + dy * d, cam.at.z + dz * d); if (from.y < Math.max(0, groundHeight(from.x, from.z)) + 0.35 || TREES.some(t => Math.abs(from.x - t.x) < 1.25 * t.s && Math.abs(from.z - t.z) < 1.25 * t.s && from.y > t.h - 1.1 * t.s && from.y < t.h + 1.7 * t.s)) break; }
+  d = Math.min(cam.dist, d); cam.near += (d - cam.near) * (1 - Math.exp(-(d < cam.near ? 18 : 4) * dt)); cam.pos.set(cam.at.x + dx * cam.near, cam.at.y + dy * cam.near, cam.at.z + dz * cam.near);
+}
+
+function input() {
+  let x = stick.x, y = stick.y; const l = Math.hypot(x, y); if (l < 0.16) x = y = 0; for (const k of keys) { x += GO[k][0]; y += GO[k][1]; }
+  const s = Math.sin(cam.yaw), c = Math.cos(cam.yaw), i = { x: -y * s - x * c, z: -y * c + x * s, jump: press, held }; press = false; return i;
+}
+
+// ---- keep it smooth: if this device can't keep up, draw a little less sharply ----
+const pace = { t: 0, n: 0, skip: 90, full: look.scale, first: 0, off: false };
+function watch(ms) {
+  if (pace.off) return; if (pace.skip > 0) { pace.skip--; return; } pace.t += ms; if (++pace.n < 75) return; const avg = pace.t / pace.n; pace.t = pace.n = 0;
+  if (avg <= 21) return; const go = s => { look.scale = s; look.resize(); pace.skip = 40; };
+  if (!pace.first) pace.first = avg;
+  if (look.scale > 0.95) go(Math.max(0.95, look.scale * 0.82));
+  else { pace.off = true; if (avg > pace.first * 0.9) go(pace.full); }          // less detail didn't help (low-power mode holds an iPad at 30): sharp again
+}
+
+let last = 0, stuckFor = 0;
+function frame(now) {
+  requestAnimationFrame(frame); const ms = now - last; last = now; if (document.hidden) return; const dt = clamp(ms / 1000, 0.001, 0.05); if (ms < 200) watch(ms);
+  advance(dt); look.draw(dt, cam);
+}
+function advance(dt) {
+  const n = dt > 1 / 45 ? 2 : 1, i = input(); for (let k = 0; k < n; k++) { for (const e of sim.step(dt / n, i)) { look.happened(e); snd.play(e); if (e.type === 'heave' || e.type === 'pop') stuckFor = 0; } i.jump = false; }
+  stuckFor = sim.p.sand > 0.5 ? stuckFor + dt : 0; jb.classList.toggle('hint', stuckFor > 2.2);
+  snd.hum(dt, sim); follow(dt);
+}
+document.addEventListener('visibilitychange', () => { snd.sleep(document.hidden); letGo(); last = performance.now(); pace.skip = 90; });
+
+if (query.has('tune')) tunePanel();
+function tunePanel() {
+  const box = $('tune'), usual = { ...T }; box.hidden = false; const save = () => store.set('quicksandTune', JSON.stringify(Object.fromEntries(TUNABLE.map(([k]) => [k, T[k]]))));
+  for (const [k, lo, hi, step, name] of TUNABLE) { const l = document.createElement('label'), t = document.createElement('span'), i = document.createElement('input'), b = document.createElement('b'); t.textContent = name; Object.assign(i, { type: 'range', min: lo, max: hi, step, value: T[k] }); b.textContent = T[k]; i.oninput = () => { T[k] = +i.value; b.textContent = i.value; save(); }; l.append(t, i, b); box.append(l); }
+  const c = document.createElement('button'); c.textContent = '复制这些数字'; c.onclick = async () => { const s = TUNABLE.map(([k]) => `${k}: ${T[k]}`).join(', '); try { await navigator.clipboard.writeText(s); c.textContent = '复制好了'; } catch (e) { prompt('', s); } setTimeout(() => { c.textContent = '复制这些数字'; }, 1500); };
+  const r = document.createElement('button'); r.textContent = '恢复原样'; r.onclick = () => { try { localStorage.removeItem('quicksandTune'); } catch (e) { /* nothing saved */ } Object.assign(T, usual); location.reload(); }; box.append(c, r);
+}
+
+$('c').addEventListener('webglcontextrestored', () => location.reload());   // an iPad can drop the picture while the game is in the background
+window.game = { sim, look, cam, advance, T };      // for testing from the browser's console
+drawStick(); follow(1); requestAnimationFrame(t => { last = t; frame(t); }); document.body.classList.add('ready');
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});

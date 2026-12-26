@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Quicksand">
+<meta name="theme-color" content="#8fcbe8">
+<meta name="description" content="Jump into the quicksand, wriggle out, and wash off in the pool. A little game for iPad and touch screens.">
+<title>Quicksand</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;position:fixed;inset:0;background:#8fcbe8;touch-action:none;overscroll-behavior:none;font-family:ui-rounded,"SF Pro Rounded","Nunito","Segoe UI",system-ui,sans-serif}
+#c,#touch{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+#c{opacity:0;transition:opacity .5s}.ready #c{opacity:1}
+#stick{position:fixed;left:calc(max(28px,env(safe-area-inset-left)) + 2vmin);bottom:calc(max(28px,env(safe-area-inset-bottom)) + 2vmin);border-radius:50%;pointer-events:none;background:rgba(255,255,255,.14);border:2px solid rgba(255,255,255,.5);opacity:.55;transition:opacity .2s;display:grid;place-items:center}
+#stick.on{opacity:1;bottom:auto}
+#knob{width:46%;height:46%;border-radius:50%;background:rgba(255,255,255,.82);box-shadow:0 2px 8px rgba(40,60,80,.25)}
+#jump{position:fixed;right:calc(max(26px,env(safe-area-inset-right)) + 1.5vmin);bottom:calc(max(26px,env(safe-area-inset-bottom)) + 1.5vmin);width:clamp(92px,17vmin,140px);height:clamp(92px,17vmin,140px);border-radius:50%;border:2px solid rgba(255,255,255,.85);background:rgba(255,255,255,.3);color:#fff;padding:0;touch-action:none;display:grid;place-items:center;transition:transform .08s,background .12s}
+#jump svg{width:46%;height:46%;filter:drop-shadow(0 1px 3px rgba(30,60,80,.45));pointer-events:none}
+#jump.on{transform:scale(.92);background:rgba(255,255,255,.55)}
+#jump.hint{animation:hint .8s ease-in-out infinite}
+@keyframes hint{50%{transform:scale(1.13);background:rgba(255,214,120,.75)}}
+#sound{position:fixed;right:calc(max(18px,env(safe-area-inset-right)));top:calc(max(18px,env(safe-area-inset-top)));width:48px;height:48px;border-radius:50%;border:0;background:rgba(255,255,255,.28);color:#fff;padding:0;display:grid;place-items:center}
+#sound svg{width:24px;height:24px;pointer-events:none}#sound .x{display:none}#sound.off .x{display:inline}#sound.off .w{display:none}
+button:focus-visible{outline:3px solid #ffd678;outline-offset:3px}
+#tune{position:fixed;left:12px;top:12px;width:300px;max-height:calc(100% - 24px);overflow:auto;padding:12px;border-radius:12px;background:rgba(255,255,255,.9);color:#333;font-size:12px;touch-action:pan-y}
+#tune[hidden]{display:none}#tune label{display:grid;grid-template-columns:1fr 100px 34px;gap:6px;align-items:center;min-height:30px}#tune input{width:100%;touch-action:none}#tune button{margin:8px 8px 0 0;padding:8px 12px;border:1px solid #bbb;border-radius:8px;background:#fff;font:inherit}
+@media (prefers-reduced-motion:reduce){#jump.hint{animation:none;background:rgba(255,214,120,.75)}}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="touch"></div>
+<div id="stick"><div id="knob"></div></div>
+<button id="jump" aria-label="Jump"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13l7-8 7 8M12 5.5V20"/></svg></button>
+<button id="sound" aria-label="Sound"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5v5h3.5L12 19V5L7.500 9.500z" fill="currentColor"/><path class="w" d="M15.500 9a4.200 4.200 0 0 1 0 6M18 6.500a7.800 7.800 0 0 1 0 11"/><path class="x" d="M16 9.500l5 5M21 9.500l-5 5"/></svg></button>
+<div id="tune" hidden></div>
+<script src="game.js?v=05634e93d2"></script>
+</body>
+</html>
