@@ -3,12 +3,14 @@ import { Vector3 } from 'three';
 import { Sim } from './sim.js';
 import { Look } from './look.js';
 import { T, TUNABLE } from './config.js';
-import { SPAWN, TREES, groundHeight } from './world.js';
+import { SPAWN, TREES, PITS, pitAt, poolInside, groundHeight } from './world.js';
 import * as snd from './audio.js';
 
 const $ = id => document.getElementById(id), clamp = (v, a, b) => Math.min(b, Math.max(a, v)), store = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* private window */ } } };
 const query = new URLSearchParams(location.search);
-if (query.has('tune')) { try { Object.assign(T, JSON.parse(store.get('quicksandTune') || '{}')); } catch (e) { /* start from the usual numbers */ } }
+// a number by its name: 'walkSpeed', or 'honey.sinkDeep'
+const knob = k => { const [a, b] = k.split('.'); return b ? [T[a], b] : [T, a]; }, SLIDERS = TUNABLE.flatMap(([, list]) => list.map(([k]) => k));
+if (query.has('tune')) { try { const saved = JSON.parse(store.get('quicksandTune2') || '{}'); for (const k of SLIDERS) if (typeof saved[k] === 'number') { const [o, n] = knob(k); o[n] = saved[k]; } } catch (e) { /* start from the usual numbers */ } }
 
 const sim = new Sim(), look = new Look($('c'), sim);
 const cam = { yaw: SPAWN.yaw, pitch: 0.4, dist: 6.4, pos: new Vector3(), at: new Vector3(sim.p.x, 1.1, sim.p.z), near: 6.4, touched: 9 };
@@ -51,7 +53,19 @@ addEventListener('blur', letGo);
 for (const n of ['gesturestart', 'gesturechange', 'dblclick', 'contextmenu', 'selectstart']) document.addEventListener(n, e => e.preventDefault());
 document.addEventListener('touchmove', e => { if (!e.target.closest || !e.target.closest('#tune')) e.preventDefault(); }, { passive: false });
 document.addEventListener('touchend', e => { if (!e.target.closest || !e.target.closest('#sound,#tune')) e.preventDefault(); snd.wake(); }, { passive: false });
-const fit = () => { look.resize(); drawStick(); }; addEventListener('resize', fit); addEventListener('orientationchange', () => setTimeout(fit, 250));
+// An iPad can tell the page it is shorter than the screen really is, above all when started from a home-screen icon, and then shows the page's
+// background in the strip that is left (webkit.org/b/313800). 100lvh knows better, so the picture is made that tall; the buttons keep to the
+// height the page was told.
+const ruler = document.createElement('div'); ruler.style.cssText = 'position:fixed;top:0;left:0;width:0;height:100lvh;visibility:hidden;pointer-events:none'; document.body.append(ruler);
+const fit = () => { const h = Math.max(innerHeight, ruler.offsetHeight); look.resize(innerWidth, h); $('c').style.height = h + 'px'; drawStick(); };
+// Some versions refuse to paint there at all. Then the strip takes the colour of whatever is at the bottom of the picture, and doesn't stand out.
+const under = new Vector3(); let strip = '';
+function blend() {
+  under.set(0, -1, 0.5).unproject(look.camera).sub(cam.pos); const t = -cam.pos.y / Math.min(-0.01, under.y), x = cam.pos.x + under.x * t, z = cam.pos.z + under.z * t, pit = pitAt(x, z);
+  const c = pit ? { honey: '#cf8a22', sand: '#d9b476' }[pit.kind] : poolInside(x, z) > 0 ? '#7cc4c8' : PITS[1].inside(x, z) > -1.2 || poolInside(x, z) > -0.6 ? '#ddcaa0' : PITS[0].inside(x, z) > -1 ? '#cf9440' : '#74ad47';
+  if (c !== strip) { strip = c; document.documentElement.style.backgroundColor = document.body.style.backgroundColor = c; }
+}
+setInterval(blend, 250); for (const ms of [0, 150, 500, 1200]) setTimeout(() => fit(), ms);        // it can also change its mind just after starting addEventListener('resize', fit); addEventListener('orientationchange', () => { for (const ms of [120, 400, 900]) setTimeout(fit, ms); });
 
 // ---- the camera follows her, stays out of the hills and the trees, and never goes under the sand ----
 const want = new Vector3(), from = new Vector3();
@@ -73,7 +87,7 @@ function input() {
 const pace = { t: 0, n: 0, skip: 90, full: look.scale, first: 0, off: false };
 function watch(ms) {
   if (pace.off) return; if (pace.skip > 0) { pace.skip--; return; } pace.t += ms; if (++pace.n < 75) return; const avg = pace.t / pace.n; pace.t = pace.n = 0;
-  if (avg <= 21) return; const go = s => { look.scale = s; look.resize(); pace.skip = 40; };
+  if (avg <= 21) return; const go = s => { look.scale = s; fit(); pace.skip = 40; };
   if (!pace.first) pace.first = avg;
   if (look.scale > 0.95) go(Math.max(0.95, look.scale * 0.82));
   else { pace.off = true; if (avg > pace.first * 0.9) go(pace.full); }          // less detail didn't help (low-power mode holds an iPad at 30): sharp again
@@ -86,17 +100,20 @@ function frame(now) {
 }
 function advance(dt) {
   const n = dt > 1 / 45 ? 2 : 1, i = input(); for (let k = 0; k < n; k++) { for (const e of sim.step(dt / n, i)) { look.happened(e); snd.play(e); if (e.type === 'heave' || e.type === 'pop') stuckFor = 0; } i.jump = false; }
-  stuckFor = sim.p.sand > 0.5 ? stuckFor + dt : 0; jb.classList.toggle('hint', stuckFor > 2.2);
+  stuckFor = sim.p.goo > 0.5 ? stuckFor + dt : 0; jb.classList.toggle('hint', stuckFor > 2.2);
   snd.hum(dt, sim); follow(dt);
 }
 document.addEventListener('visibilitychange', () => { snd.sleep(document.hidden); letGo(); last = performance.now(); pace.skip = 90; });
 
 if (query.has('tune')) tunePanel();
 function tunePanel() {
-  const box = $('tune'), usual = { ...T }; box.hidden = false; const save = () => store.set('quicksandTune', JSON.stringify(Object.fromEntries(TUNABLE.map(([k]) => [k, T[k]]))));
-  for (const [k, lo, hi, step, name] of TUNABLE) { const l = document.createElement('label'), t = document.createElement('span'), i = document.createElement('input'), b = document.createElement('b'); t.textContent = name; Object.assign(i, { type: 'range', min: lo, max: hi, step, value: T[k] }); b.textContent = T[k]; i.oninput = () => { T[k] = +i.value; b.textContent = i.value; save(); }; l.append(t, i, b); box.append(l); }
-  const c = document.createElement('button'); c.textContent = '复制这些数字'; c.onclick = async () => { const s = TUNABLE.map(([k]) => `${k}: ${T[k]}`).join(', '); try { await navigator.clipboard.writeText(s); c.textContent = '复制好了'; } catch (e) { prompt('', s); } setTimeout(() => { c.textContent = '复制这些数字'; }, 1500); };
-  const r = document.createElement('button'); r.textContent = '恢复原样'; r.onclick = () => { try { localStorage.removeItem('quicksandTune'); } catch (e) { /* nothing saved */ } Object.assign(T, usual); location.reload(); }; box.append(c, r);
+  const box = $('tune'); box.hidden = false; const now = () => Object.fromEntries(SLIDERS.map(k => { const [o, n] = knob(k); return [k, o[n]]; }));
+  for (const [title, list] of TUNABLE) {
+    const part = document.createElement('details'), head = document.createElement('summary'); head.textContent = title; part.open = title !== '其他'; part.append(head); box.append(part);
+    for (const [k, lo, hi, step, name] of list) { const [o, n] = knob(k), l = document.createElement('label'), t = document.createElement('span'), i = document.createElement('input'), b = document.createElement('b'); t.textContent = name; Object.assign(i, { type: 'range', min: lo, max: hi, step }); i.value = o[n]; b.textContent = o[n]; i.oninput = () => { o[n] = +i.value; b.textContent = i.value; store.set('quicksandTune2', JSON.stringify(now())); }; l.append(t, i, b); part.append(l); }
+  }
+  const c = document.createElement('button'); c.textContent = '复制这些数字'; c.onclick = async () => { const s = Object.entries(now()).map(([k, v]) => `${k}: ${v}`).join(', '); try { await navigator.clipboard.writeText(s); c.textContent = '复制好了'; } catch (e) { prompt('', s); } setTimeout(() => { c.textContent = '复制这些数字'; }, 1500); };
+  const r = document.createElement('button'); r.textContent = '恢复原样'; r.onclick = () => { try { localStorage.removeItem('quicksandTune2'); } catch (e) { /* nothing saved */ } location.reload(); }; box.append(c, r);
 }
 
 $('c').addEventListener('webglcontextrestored', () => location.reload());   // an iPad can drop the picture while the game is in the background

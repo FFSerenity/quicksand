@@ -1,6 +1,6 @@
-// The character: her parts, how they are posed, and the coat of sand and water on her skin.
+// The character: her parts, how they are posed, and the coat of sand, honey and water on her skin.
 // The coat is a small picture wrapped round the body. Every dot of it knows where it is on her, so each frame it can ask
-// "am I under the sand? under the water?" -- which is why the sand line on her always matches how deep she really went.
+// "am I under the sand? the honey? the water?" -- which is why the line on her always matches how deep she really went.
 import { Matrix4, Vector3, Euler, Quaternion } from 'three';
 
 const TEXEL = 0.04;            // one dot of the coat = 4 cm
@@ -46,7 +46,7 @@ export class Coat {
     const n = this.n = ATLAS.tiles.reduce((a, t) => a + t.nu * t.nv, 0);
     this.part = new Uint8Array(n); this.pos = new Float32Array(n * 3); this.slot = new Uint32Array(n);
     this.world = new Float32Array(n * 3); this.vary = new Float32Array(n);
-    this.sand = new Float32Array(n); this.wet = new Float32Array(n);
+    this.sand = new Float32Array(n); this.wet = new Float32Array(n); this.honey = new Float32Array(n); this.runT = 0; this.gather = 0; this.drops = [];
     this.pixels = new Uint8Array(ATLAS.w * ATLAS.h * 4);
     this.range = PARTS.map(() => [n, 0]);
     let k = 0;
@@ -66,38 +66,58 @@ export class Coat {
     }
   }
 
-  // place: { sandAt(x,z) | null, waterAt(x,z) | null }: the surface she is in, if any. Returns how much sand the water took.
+  // place: { kind: 'honey' | 'sand', gooAt(x,z), waterAt(x,z) }: what she is in, if anything. Returns how much the water took off.
   update(dt, mats, place, T, stir) {
-    const { n, part, pos, world, sand, wet, vary } = this;
-    const stick = 1 - Math.exp(-T.stickRate * dt), damp = 1 - Math.exp(-3 * dt), wash = T.washRate * (1 + T.washMove * stir) * dt, dry = dt / T.dryTime;
-    let taken = 0, sandy = 0;
+    const { n, part, pos, world, sand, wet, honey, vary } = this, inHoney = place.kind === 'honey';
+    const stick = 1 - Math.exp(-T.stickRate * dt), damp = 1 - Math.exp(-3 * dt), soak = 1 - Math.exp(-1.6 * dt), move = (1 + T.washMove * stir) * dt, wash = T.washRate * move, washH = T.washHoney * move, dry = dt / T.dryTime;
+    let takenS = 0, takenH = 0, sandy = 0, sticky = 0;
     for (let k = 0; k < n; k++) {
-      if (sand[k] > 0.25) sandy++;
+      if (sand[k] > 0.25) sandy++; if (honey[k] > 0.15) sticky++;
       const e = mats[part[k]].elements, a = k * 3, x = pos[a], y = pos[a + 1], z = pos[a + 2];
       const wx = world[a] = e[0] * x + e[4] * y + e[8] * z + e[12];
       const wy = world[a + 1] = e[1] * x + e[5] * y + e[9] * z + e[13];
       const wz = world[a + 2] = e[2] * x + e[6] * y + e[10] * z + e[14];
-      if (place.sandAt && wy < 0.4 && wy < place.sandAt(wx, wz)) {
-        sand[k] += (0.82 + 0.18 * wet[k] - sand[k]) * stick;
-        wet[k] += (0.75 - wet[k]) * damp;
+      if (place.gooAt && wy < 0.4 && wy < place.gooAt(wx, wz)) {
+        if (inHoney) { honey[k] += (1 - honey[k]) * stick; if (sand[k] > 0.5) sand[k] += (0.5 - sand[k]) * soak; wet[k] -= wet[k] * damp; }       // honey goes over whatever is there
+        else { sand[k] += (0.8 + 0.2 * Math.max(wet[k], Math.min(1, honey[k] * 3)) - sand[k]) * stick; if (honey[k] > 0.3) honey[k] += (0.3 - honey[k]) * soak; wet[k] += (0.28 - wet[k]) * damp; }   // sand sticks best to honey or water
         continue;
       }
       if (place.waterAt && wy < 0.6) {
         const over = wy - place.waterAt(wx, wz);
         if (over < 0.14) {                                   // under water, or where the little waves lap
-          const take = Math.min(sand[k], wash * (over < 0 ? 1 : 0.4) * (0.6 + 0.8 * vary[k]));
-          sand[k] -= take; taken += take; wet[k] = 1;
+          const w = (over < 0 ? 1 : 0.4) * (0.6 + 0.8 * vary[k]), a1 = Math.min(sand[k], wash * w), a2 = Math.min(honey[k], washH * w);
+          sand[k] -= a1; takenS += a1; honey[k] -= a2; takenH += a2; wet[k] = 1;
           continue;
         }
       }
       if (wet[k] > 0) wet[k] = Math.max(0, wet[k] - dry * (0.6 + 0.8 * vary[k]));
     }
-    this.sandy = sandy / n;                                  // how much of her is sandy, 0 to 1
-    return taken / n;
+    this.sandy = sandy / n; this.sticky = sticky / n;        // how much of her is sandy, and how much is honeyed, 0 to 1
+    this.took = { sand: takenS / n, honey: takenH / n };
+    if (this.sticky > 0) this.run(dt, T, place);
+    return this.took;
   }
 
-  // Specks thrown up on her by a splash of sand: small blobs on whatever is between y0 and y1.
-  speckle(count, y0, y1) {
+  // Honey runs down her in fingers, gathers at the lowest edge and drips off, until only a thin film is left.
+  run(dt, T, place) {
+    this.runT += dt; if (this.runT < 0.05) return; const step = Math.min(0.1, this.runT) * T.honeyRun; this.runT = 0;
+    const { honey, world, vary } = this; let k0 = 0;
+    for (const t of ATLAS.tiles) {
+      const size = t.nu * t.nv, base = k0; k0 += size; if (t.fi === 2 || t.fi === 3) continue;       // the sides only
+      const top = world[base * 3 + 1], low = world[(base + size - t.nu) * 3 + 1], fall = top - low; if (Math.abs(fall) < 0.08) continue;
+      const down = fall > 0 ? t.nu : -t.nu, steep = Math.min(1, Math.abs(fall) / (t.nv * 0.034));
+      for (let i = 0; i < t.nu; i++) {
+        const lane = 0.15 + 1.7 * vary[t.pi * 97 + t.fi * 31 + (i >> 1)] ** 2;                      // some lanes run fast and make the fingers
+        let k = fall > 0 ? base + (t.nv - 1) * t.nu + i : base + i;                                   // from the lowest dot upwards, so nothing runs twice in one go
+        const over = honey[k] - 1.12; if (over > 0 && !(place.gooAt && world[k * 3 + 1] < 0)) { honey[k] -= over; if ((this.gather += over) > 26) { this.gather = 0; this.drops.push([world[k * 3], world[k * 3 + 1], world[k * 3 + 2]]); } }
+        for (let j = 1; j < t.nv; j++) { const up = k - down, thick = honey[up] - T.honeyFilm; if (thick > 0) { const m = Math.min(thick, step * 9 * lane * steep * thick * (0.4 + thick)); honey[up] -= m; honey[k] += m; } k = up; }
+      }
+    }
+  }
+
+  // Specks thrown up on her by a splash: small blobs on whatever is between y0 and y1.
+  speckle(count, y0, y1, kind) {
+    const to = kind === 'honey' ? this.honey : this.sand;
     for (let c = 0; c < count; c++) {
       let k = -1;
       for (let tries = 0; tries < 12 && k < 0; tries++) { const q = Math.floor(this.rnd() * this.n), y = this.world[q * 3 + 1]; if (y > y0 && y < y0 + (y1 - y0) * this.rnd()) k = q; }
@@ -105,20 +125,21 @@ export class Coat {
       const r = 0.045 + 0.06 * this.rnd(), p = this.pos, a = k * 3, [s, e] = this.range[this.part[k]];
       for (let q = s; q < e; q++) {
         const d = Math.hypot(p[q * 3] - p[a], p[q * 3 + 1] - p[a + 1], p[q * 3 + 2] - p[a + 2]);
-        if (d < r) this.sand[q] = Math.max(this.sand[q], 0.75 * (1 - (d / r) ** 3));
+        if (d < r) to[q] = Math.max(to[q], 0.8 * (1 - (d / r) ** 3));
       }
     }
   }
   // Water thrown over her: wets, and rinses a little.
   douse(y1, amount) {
-    for (let k = 0; k < this.n; k++) if (this.world[k * 3 + 1] < y1) { this.wet[k] = 1; this.sand[k] = Math.max(0, this.sand[k] - amount * this.vary[k]); }
+    for (let k = 0; k < this.n; k++) if (this.world[k * 3 + 1] < y1) { this.wet[k] = 1; this.sand[k] = Math.max(0, this.sand[k] - amount * this.vary[k]); this.honey[k] = Math.max(0, this.honey[k] - amount * 0.6 * this.vary[k]); }
   }
 
-  coverage(filter) { let c = 0, m = 0; for (let k = 0; k < this.n; k++) if (!filter || filter(k)) { m++; if (this.sand[k] > 0.25) c++; } return m ? c / m : 0; }
+  // the share of the dots that are coated; filter picks which dots to look at, what is 'sand', 'honey' or both
+  coverage(filter, what) { let c = 0, m = 0; for (let k = 0; k < this.n; k++) if (!filter || filter(k)) { m++; if ((what !== 'honey' && this.sand[k] > 0.25) || (what !== 'sand' && this.honey[k] > 0.15)) c++; } return m ? c / m : 0; }
 
   toPixels() {
-    const { pixels, slot, sand, wet, n } = this;
-    for (let k = 0; k < n; k++) { const s = slot[k]; pixels[s] = sand[k] * 255; pixels[s + 1] = wet[k] * 255; pixels[s + 3] = 255; }
+    const { pixels, slot, sand, wet, honey, n } = this;
+    for (let k = 0; k < n; k++) { const s = slot[k]; pixels[s] = sand[k] * 255; pixels[s + 1] = wet[k] * 255; pixels[s + 2] = Math.min(255, honey[k] * 170); pixels[s + 3] = 255; }
     return pixels;
   }
 }
@@ -137,27 +158,27 @@ export class Pose {
   }
   kick(v) { this.stretchV += v; }
 
-  // b: { x, y, z, yaw, speed, vy, sand, water, grounded, spit }
+  // b: { x, y, z, yaw, speed, vy, goo, water, grounded, spit }   goo and water: how deep she is in it
   update(dt, b) {
     this.t += dt;
     const ease = (v, to, r) => v + (to - v) * (1 - Math.exp(-r * dt)), clamp = (v, a, c) => Math.min(c, Math.max(a, v));
-    const inSand = b.sand > 0.1, inWater = b.water > 0.5, t = this.t;
-    this.up = ease(this.up, b.spit ? 1 : inSand ? clamp((b.sand - 0.45) / 0.35, 0, 1) : 0, 7);
+    const stuck = b.goo > 0.1, inWater = b.water > 0.5, t = this.t;
+    this.up = ease(this.up, b.spit ? 1 : stuck ? clamp((b.goo - 0.45) / 0.35, 0, 1) : 0, 7);
     this.swim = ease(this.swim, inWater ? 1 : 0, 8);
-    this.air = ease(this.air, !b.grounded && !inSand && !inWater ? 1 : 0, 12);
-    this.deep = ease(this.deep, clamp((b.sand - 1.0) / 0.4, 0, 1), 6);
+    this.air = ease(this.air, !b.grounded && !stuck && !inWater ? 1 : 0, 12);
+    this.deep = ease(this.deep, clamp((b.goo - 1.0) / 0.4, 0, 1), 6);
     this.push = ease(this.push, 0, 6);
     this.stride = ease(this.stride, clamp(b.speed / 3.2, 0, 1), 12);
-    this.phase += dt * (inSand ? 2.2 + b.speed * 3 : inWater ? 5 : b.speed * 2.9);
+    this.phase += dt * (stuck ? 2.2 + b.speed * 3 : inWater ? 5 : b.speed * 2.9);
     // a soft spring: she stretches as she heaves up and squashes when she lands
     const sub = Math.max(1, Math.ceil(dt / 0.012)), h = dt / sub;
     for (let i = 0; i < sub; i++) {
       this.stretchV += (-this.stretch * 190 - this.stretchV * 15) * h; this.stretch = clamp(this.stretch + this.stretchV * h, -0.3, 0.25);
       this.tailV += (-(this.tail - clamp(-b.vy * 0.12 + b.speed * 0.13, -1.3, 1.6)) * 90 - this.tailV * 9) * h; this.tail += this.tailV * h;
     }
-    const sy = 1 + this.stretch, sx = 1 - this.stretch * 0.45, wrig = inSand ? Math.sin(t * 9) * (0.02 + 0.09 * this.push + 0.03 * this.stride) : 0;
+    const sy = 1 + this.stretch, sx = 1 - this.stretch * 0.45, wrig = stuck ? Math.sin(t * 9) * (0.02 + 0.09 * this.push + 0.03 * this.stride) : 0;
     const s = Math.sin(this.phase), c = Math.cos(this.phase), breathe = Math.sin(t * 2.2) * 0.012;
-    place(this.root, null, b.x, b.y, b.z, (inSand ? 0.03 : 0.09) * this.stride + (b.spit ? Math.sin(t * 9) * 0.3 : 0), b.yaw, wrig, _s.set(sx, sy, sx));
+    place(this.root, null, b.x, b.y, b.z, (stuck ? 0.03 : 0.09) * this.stride + (b.spit ? Math.sin(t * 9) * 0.3 : 0), b.yaw, wrig, _s.set(sx, sy, sx));
     const P = this.pivots, set = (name, rx, ry, rz) => { const i = PART[name], d = PARTS[i]; place(P[i], d.parent < 0 ? this.root : P[d.parent], ...d.pivot, rx, ry, rz); };
     set('torso', breathe + this.swim * 0.12 * this.stride, wrig * 1.5, 0);
     set('head', -0.3 * this.deep - this.swim * 0.1 - breathe + (this.air * clamp(-b.vy * 0.03, -0.15, 0.25)), Math.sin(t * 0.7) * 0.12 * (1 - this.stride), wrig * -1.2);
@@ -167,7 +188,7 @@ export class Pose {
       const sw = side * s, rx = land * (sw * 0.85 * this.stride + breathe) - this.up * (2.85 + heave * 0.5 - wave * side) - this.swim * (0.75 + c * side * 0.5);
       const rz = side * (0.05 + land * this.air * 1.25 + this.up * (0.42 + 0.3 * this.push) + this.swim * (0.75 + 0.25 * s));
       set(side > 0 ? 'armL' : 'armR', rx, 0, rz);
-      const kick = this.swim * s * side * 0.55 + (1 - this.swim) * (-sw * (inSand ? 0.16 : 0.85) * (inSand ? 0.4 + this.stride + this.push : this.stride)) + this.air * side * 0.35;
+      const kick = this.swim * s * side * 0.55 + (1 - this.swim) * (-sw * (stuck ? 0.16 : 0.85) * (stuck ? 0.4 + this.stride + this.push : this.stride)) + this.air * side * 0.35;
       set(side > 0 ? 'legL' : 'legR', kick, 0, side * 0.02);
     }
     set('hair', 0, 0, 0); set('hairBack', 0, 0, 0);

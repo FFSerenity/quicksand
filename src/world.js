@@ -1,23 +1,23 @@
-// The shape of the place: where the pit and the pool are, how high the ground is, what she bumps into.
+// The shape of the place: where the pools are, how high the ground is, what she bumps into.
 // No drawing here, so the automatic play-test can use it in Node.
 
-export const PIT = { x: 0, z: 0, r: 4.3, depth: 3.2 };
-export const POOL = { x: 9.8, z: 1.2, r: 3.9, depth: 2.5 };
-export const MIDDLE = { x: 4.7, z: 0.6 };
-export const PLAY_R = 13.2;                    // she can walk this far from the middle
-export const SPAWN = { x: 4.6, z: 5.6, yaw: Math.PI + 0.45 };
-
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+// A roundish pool. inside(x, z): how far inside the edge a point is -- positive inside, 0 on the edge, negative outside.
+const blob = (x, z, r, waves) => ({ x, z, r, inside(px, pz) { const dx = px - x, dz = pz - z, a = Math.atan2(dz, dx); let q = r - Math.hypot(dx, dz); for (const [n, size, turn] of waves) q += size * Math.sin(n * a + turn); return q; } });
 
-// How far inside the shape a point is: positive inside, 0 on the edge, negative outside.
-export function pitInside(x, z) {
-  const dx = x - PIT.x, dz = z - PIT.z, a = Math.atan2(dz, dx);
-  return PIT.r + 0.32 * Math.sin(3 * a + 1) + 0.16 * Math.sin(5 * a + 0.4) - Math.hypot(dx, dz);
-}
-export function poolInside(x, z) {
-  const dx = x - POOL.x, dz = z - POOL.z, a = Math.atan2(dz, dx);
-  return POOL.r + 0.26 * Math.sin(2 * a + 2) + 0.14 * Math.sin(5 * a + 1.7) - Math.hypot(dx, dz);
-}
+// The two pools she can get stuck in. level: the resting surface; sag: how much lower it is in the middle.
+export const HONEY = Object.assign(blob(0, 0, 4.3, [[3, 0.32, 1], [5, 0.16, 0.4]]), { kind: 'honey', depth: 3.2, y: -0.12, sag: 0 });
+export const SAND = Object.assign(blob(10.9, 0.4, 4.4, [[2, 0.3, 0.6], [5, 0.15, 2.1]]), { kind: 'sand', depth: 3.4, y: -0.1, sag: 0.16 });
+export const PITS = [HONEY, SAND];
+for (const p of PITS) p.level = (x, z) => p.sag ? p.y - p.sag * smooth(0.2, 3.4, p.inside(x, z)) : p.y;
+export const POOL = Object.assign(blob(5.4, -8.7, 3.9, [[2, 0.26, 2], [5, 0.14, 1.7]]), { depth: 2.5, y: -0.14 });
+
+export const MIDDLE = { x: 5.4, z: -2.4 };
+export const PLAY_R = 14.6;                    // she can walk this far from the middle
+export const SPAWN = { x: 5.4, z: 7.0, yaw: Math.PI };
+
+export const pitAt = (x, z) => HONEY.inside(x, z) > 0 ? HONEY : SAND.inside(x, z) > 0 ? SAND : null;
+export const poolInside = POOL.inside;
 
 // Blocky hills all round the edge of the play area.
 function hills(x, z) {
@@ -31,23 +31,25 @@ function hills(x, z) {
 }
 
 export function groundHeight(x, z) {
-  const p = pitInside(x, z);
-  if (p > 0) return -PIT.depth * smooth(0, 0.55, p);
+  const pit = pitAt(x, z);
+  if (pit) return -pit.depth * smooth(0, 0.55, pit.inside(x, z));
   const w = poolInside(x, z);
   if (w > 0) return -POOL.depth * smooth(0, 3.0, w);
   return hills(x, z);
 }
 
-// Round things she can't walk through: x, z, radius, height
+// Things she can't walk through
 export const TREES = [
-  { x: -3.4, z: -6.4, h: 3.4, s: 1.15 }, { x: 4.9, z: -6.6, h: 2.8, s: 1.0 }, { x: 13.6, z: -5.6, h: 3.2, s: 1.1 },
-  { x: -3.9, z: 8.4, h: 2.9, s: 1.0 }, { x: 12.4, z: 8.0, h: 3.5, s: 1.2 },
+  { x: -3.9, z: -7.2, h: 3.4, s: 1.15 }, { x: 0.2, z: -12.6, h: 2.8, s: 1.0 }, { x: 14.6, z: -9.6, h: 3.2, s: 1.1 },
+  { x: -3.6, z: 7.4, h: 2.9, s: 1.0 }, { x: 15.4, z: 7.0, h: 3.5, s: 1.2 },
 ];
 export const ROCKS = [
-  { x: 5.1, z: -2.6, r: 0.42, h: 0.5 }, { x: -5.7, z: -1.9, r: 0.55, h: 0.7 }, { x: 9.2, z: 6.6, r: 0.45, h: 0.45 },
-  { x: 14.6, z: 2.2, r: 0.5, h: 0.6 }, { x: 1.0, z: 7.4, r: 0.38, h: 0.4 },
+  { x: 9.6, z: -5.6, r: 0.42, h: 0.5 }, { x: 16.6, z: -2.8, r: 0.55, h: 0.7 }, { x: 10.2, z: 6.4, r: 0.45, h: 0.45 }, { x: 9.9, z: -11.2, r: 0.5, h: 0.6 }, { x: 1.4, z: 7.6, r: 0.38, h: 0.4 },
 ];
+// blocks of honeycomb by the honey: x, z, size, how high it is stacked
+export const COMBS = [{ x: -5.5, z: -2.2, s: 1.0, n: 2 }, { x: -5.9, z: -1.1, s: 0.9, n: 1 }, { x: -4.7, z: -3.5, s: 0.85, n: 1 }];
 export const SOLIDS = [
   ...TREES.map(t => ({ x: t.x, z: t.z, r: 0.34, h: t.h })),
   ...ROCKS.map(r => ({ x: r.x, z: r.z, r: r.r, h: r.h })),
+  ...COMBS.map(c => ({ x: c.x, z: c.z, r: c.s * 0.56, h: c.s * c.n })),
 ];

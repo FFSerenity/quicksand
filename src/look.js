@@ -1,7 +1,7 @@
 // Everything you see. It only reads the game (sim.js); nothing here changes the rules.
 import * as THREE from 'three';
-import { PIT, POOL, MIDDLE, PLAY_R, TREES, ROCKS, pitInside, poolInside, groundHeight } from './world.js';
-import { SAND_Y, WATER_Y, BODY_H } from './config.js';
+import { HONEY, SAND, PITS, POOL, MIDDLE, PLAY_R, TREES, ROCKS, COMBS, pitAt, poolInside, groundHeight } from './world.js';
+import { BODY_H } from './config.js';
 import { PARTS, PART, FACES, ATLAS } from './body.js';
 import { seeded } from './sim.js';
 
@@ -17,20 +17,43 @@ const noiseTex = (() => {
   const t = new THREE.DataTexture(d, N, N); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true; return t;
 })();
 const uNoise = { value: noiseTex };
+// Single grains of sand: every dot its own random numbers, hard-edged up close, melting together further off.
+const GRAIN = 0.012, grainTex = (() => { const N = 256, d = new Uint8Array(N * N * 4), r = seeded(77); for (let i = 0; i < d.length; i++) d[i] = r() * 256; const t = new THREE.DataTexture(d, N, N); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.NearestFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true; return t; })();
+const uGrain = { value: grainTex }, SUN = new THREE.Vector3(-16, 18, 14.5).normalize();
+const f2 = v => v.toFixed(3), v3 = v => `vec3(${f2(v.x)}, ${f2(v.y)}, ${f2(v.z)})`;
+// grains(p): p in metres. gG is the dot's random numbers; sandy(): the colour of a patch of sand; glint(): the odd grain that flashes in the sun
+const SANDY = `
+uniform sampler2D uGrain; vec4 gG; vec4 gG2;
+void grains(vec2 p) { gG = texture2D(uGrain, p * ${f2(1 / (256 * GRAIN))}); gG2 = texture2D(uGrain, p.yx * ${f2(1 / (256 * GRAIN * 0.62))} + .37); }
+vec3 sandy(vec3 base) { vec3 c = base * (.85 + .20 * gG.r + .10 * gG2.r); c = mix(c, ${glsl('#96693a')}, smoothstep(.92, .95, gG.g) * .6); c = mix(c, ${glsl('#fff0cf')}, smoothstep(.90, .93, gG.b) * .5); return mix(c, ${glsl('#cf8d4a')}, smoothstep(.93, .95, gG2.g) * .45); }
+float glint(vec3 w) { vec3 v = cameraPosition - w; float d = length(v); vec3 h = normalize(v / d + ${v3(SUN)}), n = normalize(vec3(gG.r - .5, .42, gG2.b - .5)); return step(.80, gG2.a) * pow(max(dot(n, h), 0.), 90.) * smoothstep(13., 3., d); }`;
+// What you see through honey: the deeper a thing lies in it, the more golden and then the darker it gets. Used by everything that can be in the pool.
+const uHoneyH = { value: null }, HB = 5.2, HGLSL = `
+uniform sampler2D uHoneyH;
+vec3 throughHoney(vec3 c, vec3 w) {
+  vec2 q = w.xz - vec2(${f2(HONEY.x)}, ${f2(HONEY.z)}); if (max(abs(q.x), abs(q.y)) > ${f2(HB - 0.1)}) return c;
+  float d = ${f2(HONEY.y)} + (texture2D(uHoneyH, q / ${f2(HB * 2)} + .5).r - .502) * .8 - w.y; if (d <= 0.) return c;
+  float path = d / max(.38, normalize(cameraPosition - w).y);
+  vec3 glow = mix(${glsl('#eda21c')}, ${glsl('#b8690a')}, smoothstep(0., 2.4, path)) * vec3(1.02, 1.06, 1.);
+  return c * .66 * exp(-path * vec3(1.5, 2.9, 9.)) + glow * (1. - exp(-path * 2.6));
+}`;
 
 const BUMP = `
 uniform sampler2D uNoise; uniform float uTime;
 vec3 bumpIt(vec3 n, vec3 p, float h) {
   vec3 sx = dFdx(p), sy = dFdy(p), r1 = cross(sy, n), r2 = cross(n, sx); float det = dot(sx, r1) * (gl_FrontFacing ? 1. : -1.);
   vec3 g = sign(det) * (dFdx(h) * r1 + dFdy(h) * r2); return normalize(abs(det) * n - g);
-}`;
+}
+// The bright windows you always see reflected in something wet and thick: one ahead of the viewer for flat surfaces, one up to the left for her
+float pane(vec3 r, vec3 at, vec2 size) { vec3 x = normalize(cross(vec3(0., 1., 0.), at)), y = cross(at, x); if (dot(r, at) < 0.) return 0.; vec2 q = abs(vec2(dot(r, x), dot(r, y))) / size; float d = pow(pow(q.x, 4.) + pow(q.y, 4.), .25); return smoothstep(1., .72, d); }
+float gloss(vec3 n, vec3 v) { vec3 r = reflect(-v, n); return pane(r, normalize(vec3(-.30, .60, -.74)), vec2(.34, .13)) + .55 * pane(r, normalize(vec3(.46, .50, -.74)), vec2(.10, .12)) + pane(r, normalize(vec3(-.50, .72, .48)), vec2(.30, .22)); }`;
 // Adds code to one of three's own materials: pieces for the vertex shader, the colour, the roughness and the surface bumps.
-function extend(mat, { uniforms = {}, vPars = '', vMain = '', fPars = '', color = '', rough = '', bump = '', key }) {
+function extend(mat, { uniforms = {}, vPars = '', vMain = '', fPars = '', color = '', rough = '', bump = '', end = '', key }) {
   mat.onBeforeCompile = s => {
-    Object.assign(s.uniforms, { uNoise, uTime }, uniforms);
+    Object.assign(s.uniforms, { uNoise, uTime, uGrain, uHoneyH }, uniforms);
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\n' + vPars).replace('#include <begin_vertex>', '#include <begin_vertex>\n' + vMain);
     s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\n' + BUMP + fPars).replace('#include <color_fragment>', '#include <color_fragment>\n' + color)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n' + rough).replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + bump);
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n' + rough).replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + bump).replace('#include <opaque_fragment>', end + '\n#include <opaque_fragment>');
   };
   mat.customProgramCacheKey = () => key; return mat;
 }
@@ -41,14 +64,14 @@ export class Look {
     const r = this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFShadowMap; r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.08;
     this.scale = Math.min(2, window.devicePixelRatio || 1);
-    const scene = this.scene = new THREE.Scene(); scene.fog = new THREE.Fog(0xcfe6ee, 26, 62);
+    const scene = this.scene = new THREE.Scene(); scene.fog = new THREE.Fog(0xcfe6ee, 30, 66);
     this.camera = new THREE.PerspectiveCamera(50, 1, 0.1, 140);
-    this.sky(); this.lights(); this.ground(); this.hills(); this.plants(); this.quicksand(); this.water(); this.girl(); this.bits();
+    this.sky(); this.lights(); this.ground(); this.hills(); this.plants(); this.mirror(); this.honey(); this.quicksand(); this.water(); this.girl(); this.bits(); this.goop(); this.bees();
     this.resize();
   }
 
-  resize() {
-    const w = window.innerWidth, h = window.innerHeight; this.renderer.setPixelRatio(this.scale); this.renderer.setSize(w, h, false);
+  resize(w = window.innerWidth, h = window.innerHeight) {
+    this.renderer.setPixelRatio(this.scale); this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h; this.camera.fov = w < h ? 64 : 50; this.camera.updateProjectionMatrix();
   }
 
@@ -64,47 +87,60 @@ export class Look {
     const s = new THREE.Scene(); s.add(new THREE.Mesh(new THREE.SphereGeometry(40, 24, 16), mat)); const g = new THREE.Mesh(new THREE.CircleGeometry(40, 24), new THREE.MeshBasicMaterial({ color: 0x9aa86a })); g.rotation.x = -Math.PI / 2; g.position.y = -3; s.add(g);
     const pm = new THREE.PMREMGenerator(this.renderer); this.scene.environment = pm.fromScene(s, 0.02).texture; this.scene.environmentIntensity = 0.55; pm.dispose();
     const cl = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.82, fog: false }), 26), rnd = seeded(5), m = new THREE.Matrix4();
-    for (let i = 0; i < 26; i++) { const c = i % 9, a = c / 9 * 6.28 + 0.3; m.makeScale(6 + rnd() * 7, 1.1, 4 + rnd() * 5); m.setPosition(Math.cos(a) * 58 + rnd() * 9, 24 + (c % 3) * 4 + (rnd() < 0.4 ? 1 : 0), Math.sin(a) * 58 + rnd() * 9); cl.setMatrixAt(i, m); }
+    for (let i = 0; i < 26; i++) { const c = i % 9, a = c / 9 * 6.28 + 0.3; m.makeScale(6 + rnd() * 7, 1.1, 4 + rnd() * 5); m.setPosition(MIDDLE.x + Math.cos(a) * 58 + rnd() * 9, 24 + (c % 3) * 4 + (rnd() < 0.4 ? 1 : 0), Math.sin(a) * 58 + rnd() * 9); cl.setMatrixAt(i, m); }
     this.clouds = cl; cl.frustumCulled = false; this.scene.add(cl);
   }
 
   lights() {
-    const sun = this.sun = new THREE.DirectionalLight(0xffe9c4, 3.1); sun.position.set(MIDDLE.x - 16, 18, MIDDLE.z + 14.5); sun.target.position.set(MIDDLE.x, 0, MIDDLE.z);
-    sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); const c = sun.shadow.camera; c.left = c.bottom = -15; c.right = c.top = 15; c.near = 4; c.far = 52; sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.035; sun.shadow.radius = 3;
+    const sun = this.sun = new THREE.DirectionalLight(0xffe9c4, 3.1); sun.position.set(MIDDLE.x - 17.6, 19.8, MIDDLE.z + 15.95); sun.target.position.set(MIDDLE.x, 0, MIDDLE.z);
+    sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); const c = sun.shadow.camera; c.left = c.bottom = -17; c.right = c.top = 17; c.near = 4; c.far = 58; sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.035; sun.shadow.radius = 3;
     this.scene.add(sun, sun.target, new THREE.HemisphereLight(0xcfe8ff, 0x8b9a55, 0.55));
   }
 
   ground() {
-    const N = 232, half = 16.8, d = half * 2 / N, pos = [], pit = [], pool = [], idx = [];
-    for (let j = 0; j <= N; j++) for (let i = 0; i <= N; i++) { let x = MIDDLE.x - half + i * d, z = MIDDLE.z - half + j * d, a = pitInside(x, z); if (Math.abs(a - 0.06) < d * 0.52) { const l = Math.hypot(x - PIT.x, z - PIT.z), k = (l + a - 0.06) / l; x = PIT.x + (x - PIT.x) * k; z = PIT.z + (z - PIT.z) * k; a = pitInside(x, z); } const b = poolInside(x, z); pos.push(x, a > 0 || b > 0 ? groundHeight(x, z) : 0, z); pit.push(a); pool.push(b); }
+    const N = 236, half = 17.4, d = half * 2 / N, pos = [], honey = [], sand = [], pool = [], idx = [];
+    for (let j = 0; j <= N; j++) for (let i = 0; i <= N; i++) {
+      let x = MIDDLE.x - half + i * d, z = MIDDLE.z - half + j * d;
+      // dots that lie almost on the edge of a pit are moved exactly onto it, so the bank is a curve and not a zigzag
+      for (const p of PITS) { const q = p.inside(x, z) - 0.06; if (Math.abs(q) < d * 0.52) { const l = Math.hypot(x - p.x, z - p.z), k = (l + q) / l; x = p.x + (x - p.x) * k; z = p.z + (z - p.z) * k; } }
+      const a = HONEY.inside(x, z), b = SAND.inside(x, z), c = poolInside(x, z); pos.push(x, a > 0 || b > 0 || c > 0 ? groundHeight(x, z) : 0, z); honey.push(a); sand.push(b); pool.push(c);
+    }
     for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const a = j * (N + 1) + i, b = a + N + 1; idx.push(a, b, a + 1, b, b + 1, a + 1); }
-    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('aPit', new THREE.Float32BufferAttribute(pit, 1)); g.setAttribute('aPool', new THREE.Float32BufferAttribute(pool, 1)); g.setIndex(idx); g.computeVertexNormals();
-    const mat = extend(new THREE.MeshStandardMaterial({ roughness: 0.95 }), { key: 'ground',
-      vPars: 'attribute float aPit; attribute float aPool; varying float vPit; varying float vPool; varying vec3 vW;', vMain: 'vPit = aPit; vPool = aPool; vW = (modelMatrix * vec4(position, 1.)).xyz;',
-      fPars: 'varying float vPit; varying float vPool; varying vec3 vW; float gSand; float gGrain;',
+    const g = new THREE.BufferGeometry(); for (const [n, a, k] of [['position', pos, 3], ['aHoney', honey, 1], ['aSand', sand, 1], ['aPool', pool, 1]]) g.setAttribute(n, new THREE.Float32BufferAttribute(a, k)); g.setIndex(idx); g.computeVertexNormals();
+    const mat = this.groundMat = extend(new THREE.MeshStandardMaterial({ roughness: 0.95 }), { key: 'ground',
+      vPars: 'attribute float aHoney; attribute float aSand; attribute float aPool; varying vec3 vIn; varying vec3 vW;', vMain: 'vIn = vec3(aHoney, aSand, aPool); vW = (modelMatrix * vec4(position, 1.)).xyz;',
+      fPars: 'varying vec3 vIn; varying vec3 vW; float gSand; float gWax; float gSyrup; float gHex;' + SANDY + HGLSL + `
+        float hex(vec2 p) { vec2 s = vec2(1., 1.7320508), a = mod(p, s) - s * .5, b = mod(p - s * .5, s) - s * .5, g = abs(dot(a, a) < dot(b, b) ? a : b); return .5 - max(dot(g, s * .5), g.x); }`,
       color: `
         vec2 px = floor(vW.xz * 8.) / 8.; vec4 nA = texture2D(uNoise, px * .11), nB = texture2D(uNoise, vW.xz * .9), nC = texture2D(uNoise, px * .43 + .3);
         vec3 grass = mix(${glsl('#5f9c3c')}, ${glsl('#86bf4e')}, smoothstep(.3, .7, nA.r)); grass *= .86 + .3 * nC.g; grass = mix(grass, ${glsl('#a9c65a')}, step(.72, nC.b) * .25);
-        gGrain = nB.b; vec3 dry = mix(${glsl('#e3c283')}, ${glsl('#f0d79f')}, nB.r) * (.9 + .16 * nB.b);
-        float edge = (nA.a - .5) * .9 + (nC.b - .5) * .3, ring = max(smoothstep(-1.15, -.75, vPit + edge), smoothstep(-.8, -.5, vPool + edge));
-        gSand = ring; vec3 c = mix(grass, dry, ring);
-        c *= 1. - .45 * smoothstep(-.12, .1, vPit);                                         // damp sand at the lip of the pit
-        if (vPool > -.15) { float dep = clamp(-(vW.y + ${(-WATER_Y).toFixed(2)}) / 2.2, 0., 1.); vec2 q = vW.xz * .16;
+        float edge = (nA.a - .5) * .9 + (nC.b - .5) * .3;
+        // dry sand round the quicksand and the water
+        gSand = max(smoothstep(-1.55, -1.1, vIn.y + edge * 1.3), smoothstep(-.8, -.5, vIn.z + edge)); grains(vW.xz);
+        vec3 dry = sandy(mix(${glsl('#efcf92')}, ${glsl('#f8e2b2')}, nB.r)) * (.92 + .12 * nA.g); vec3 c = mix(grass, dry, gSand); c *= 1. - .3 * smoothstep(-.1, .1, vIn.y);
+        // honeycomb round the honey: wax walls, some cells still full
+        gWax = smoothstep(-1.02, -.98, vIn.x + (nC.b - .5) * .34); gHex = hex(vW.xz * 3.1); vec2 cell = floor(vW.xz * 1.55 + .5); float full = step(.5, texture2D(uNoise, cell * .137 + .05).b);
+        float wall = smoothstep(.10, .05, gHex); vec3 wax = mix(mix(${glsl('#e2a93c')}, ${glsl('#c07a10')}, full), ${glsl('#f3cd72')}, wall) * (.9 + .2 * nB.g); c = mix(c, wax, gWax);
+        // honey that has slopped over the edge
+        gSyrup = smoothstep(-.02, .05, vIn.x + .10 + (texture2D(uNoise, vW.xz * .23).r - .5) * 1.1) * step(0., vIn.x + 1.); c = mix(c, ${glsl('#d17c0c')}, gSyrup * .88); gSyrup = max(gSyrup, gWax * full * (1. - wall) * .8);
+        if (vIn.z > -.15) { float dep = clamp(-(vW.y + ${f2(-POOL.y)}) / 2.2, 0., 1.); vec2 q = vW.xz * .16;
           float ca = texture2D(uNoise, q + uTime * vec2(.011, .006)).r - texture2D(uNoise, q * 1.17 - uTime * vec2(.008, .012) + .4).r; ca = pow(1. - clamp(abs(ca) * 5.5, 0., 1.), 4.);
           c = mix(c, c * vec3(.62, .93, .98), smoothstep(0., .5, dep)) + ca * .4 * smoothstep(.02, .2, dep) * vec3(.8, 1., .95); }
         diffuseColor.rgb = c;`,
-      bump: 'normal = bumpIt(normal, -vViewPosition, gGrain * .003 * gSand * smoothstep(12., 3., length(vViewPosition)));' });
+      rough: 'roughnessFactor = mix(roughnessFactor, .12, gSyrup);',
+      bump: 'normal = bumpIt(normal, -vViewPosition, (gG.r * .0035 * gSand + smoothstep(.02, .12, gHex) * -.018 * gWax * (1. - gSyrup)) * smoothstep(16., 4., length(vViewPosition)));',
+      end: 'outgoingLight += glint(vW) * gSand * (1. - gWax) * 2.5; outgoingLight = throughHoney(outgoingLight, vW);' });
     const m = new THREE.Mesh(g, mat); m.receiveShadow = true; this.scene.add(m);
   }
 
-  blockMat(key, hill) {
+  blockMat(key, hill, comb) {
     return extend(new THREE.MeshStandardMaterial({ roughness: 0.95 }), { key, vPars: 'varying vec3 vW; varying vec3 vN; varying float vTop;',
       vMain: 'vec4 wp = vec4(position, 1.);\n#ifdef USE_INSTANCING\nwp = instanceMatrix * wp;\nvTop = (.5 - position.y) * length(instanceMatrix[1].xyz);\n#endif\nvW = (modelMatrix * wp).xyz; vN = normal;', fPars: 'varying vec3 vW; varying vec3 vN; varying float vTop;',
       color: `vec3 sP = floor(vW * 8. + .01) / 8.; vec4 nA = texture2D(uNoise, vec2(sP.x + sP.y * .7, sP.z + sP.y * 1.3) * .43 + .3), nL = texture2D(uNoise, sP.xz * .11);
-        ${hill ? `vec3 grass = mix(${glsl('#5f9c3c')}, ${glsl('#86bf4e')}, smoothstep(.3, .7, nL.r)) * (.86 + .3 * nA.g), dirt = mix(${glsl('#8a6040')}, ${glsl('#a97a50')}, nA.g); diffuseColor.rgb = mix(dirt, grass, step(vTop, .12 + .22 * nA.b));` : 'diffuseColor.rgb *= .78 + .4 * nA.g + .1 * nA.b;'}` });
+        ${hill ? `vec3 grass = mix(${glsl('#5f9c3c')}, ${glsl('#86bf4e')}, smoothstep(.3, .7, nL.r)) * (.86 + .3 * nA.g), dirt = mix(${glsl('#8a6040')}, ${glsl('#a97a50')}, nA.g); diffuseColor.rgb = mix(dirt, grass, step(vTop, .12 + .22 * nA.b));` : comb ? `vec3 an = abs(vN); vec2 hp = (an.y > .5 ? vW.xz : an.x > .5 ? vW.zy : vW.xy) * 3.4; vec2 hs = vec2(1., 1.7320508), ha = mod(hp, hs) - hs * .5, hb = mod(hp - hs * .5, hs) - hs * .5, hg = abs(dot(ha, ha) < dot(hb, hb) ? ha : hb); float he = .5 - max(dot(hg, hs * .5), hg.x); diffuseColor.rgb = mix(${glsl('#c67a12')}, ${glsl('#f5cf74')}, smoothstep(.13, .07, he)) * (.86 + .24 * nA.g);` : 'diffuseColor.rgb *= .78 + .4 * nA.g + .1 * nA.b;'}` });
   }
   hills() {
-    const cells = [], S = 1.5; for (let j = -24; j < 24; j++) for (let i = -21; i < 28; i++) { const x = (i + 0.5) * S, z = (j + 0.5) * S, d = Math.hypot(x - MIDDLE.x, z - MIDDLE.z); if (d < PLAY_R - 0.8 || d > 30) continue; const h = groundHeight(x, z); if (h > 0 || d > 16) cells.push([x, z, Math.max(0.02, h)]); }
+    const cells = [], S = 1.5; for (let j = -23; j < 20; j++) for (let i = -18; i < 26; i++) { const x = (i + 0.5) * S, z = (j + 0.5) * S, d = Math.hypot(x - MIDDLE.x, z - MIDDLE.z); if (d < PLAY_R - 0.8 || d > 30) continue; const h = groundHeight(x, z); if (h > 0 || d > 16) cells.push([x, z, Math.max(0.02, h)]); }
     const m = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), this.blockMat('hill', true), cells.length), t = new THREE.Matrix4();
     cells.forEach(([x, z, h], i) => { t.makeScale(S, h + 1, S); t.setPosition(x, (h - 1) / 2, z); m.setMatrixAt(i, t); }); m.receiveShadow = true; m.castShadow = true; this.scene.add(m);
   }
@@ -119,64 +155,93 @@ export class Look {
     for (const r of ROCKS) { add(r.x, r.h * 0.42, r.z, r.r * 1.7, r.h, r.r * 1.5, '#9a9a94', rnd()); add(r.x + r.r * 0.5, r.h * 0.25, r.z + r.r * 0.4, r.r, r.h * 0.6, r.r, '#aaa9a0', rnd()); }
     const fill = (list, mat, shadow) => { const m = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), mat, list.length), t = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0); list.forEach(([x, y, z, a, b, c, col, ry], i) => { t.compose(new THREE.Vector3(x, y, z), q.setFromAxisAngle(up, ry), new THREE.Vector3(a, b, c)); m.setMatrixAt(i, t); m.setColorAt(i, col); }); m.castShadow = shadow; m.receiveShadow = true; this.scene.add(m); };
     fill(box, this.blockMat('block', false), true);
+    const combs = []; for (const c of COMBS) for (let k = 0; k < c.n; k++) combs.push([c.x + (k ? 0.12 : 0), c.s * (k + 0.5), c.z - (k ? 0.08 : 0), c.s, c.s, c.s, C('#ffffff'), (c.x * 7 + k) % 0.7]); const wax = this.blockMat('comb', false, true); wax.roughness = 0.5; fill(combs, wax, true);
     const tufts = []; let guard = 0;
     while (tufts.length < 520 && guard++ < 4000) {
-      const a = rnd() * 6.28, r = Math.sqrt(rnd()) * (PLAY_R + 0.2), x = MIDDLE.x + Math.cos(a) * r, z = MIDDLE.z + Math.sin(a) * r; if (pitInside(x, z) > -1.5 || poolInside(x, z) > -1.1) continue;
+      const a = rnd() * 6.28, r = Math.sqrt(rnd()) * (PLAY_R + 0.2), x = MIDDLE.x + Math.cos(a) * r, z = MIDDLE.z + Math.sin(a) * r; if (HONEY.inside(x, z) > -1.35 || SAND.inside(x, z) > -2.0 || poolInside(x, z) > -1.1) continue;
       if (rnd() < 0.13) { const c = ['#fff3d6', '#ffd257', '#f28ba8', '#b99cf0'][rnd() * 4 | 0]; tufts.push([x, 0.13, z, 0.035, 0.26, 0.035, C('#5a9440'), 0], [x, 0.29, z, 0.13, 0.08, 0.13, C(c), rnd()]); }
       else for (let k = 0; k < 3; k++) { const h = 0.1 + rnd() * 0.17; tufts.push([x + (rnd() - 0.5) * 0.22, h / 2, z + (rnd() - 0.5) * 0.22, 0.045, h, 0.045, C(['#6aa843', '#7dbb50', '#93cb5e'][k]), rnd()]); }
     }
     fill(tufts, new THREE.MeshStandardMaterial({ roughness: 1 }), false);
   }
 
-  // A sheet over a pool that follows one of the game's grids. `keep` says which squares are worth drawing.
-  sheet(field, y, inside, mat) {
-    const n = field.n, pos = new Float32Array(n * n * 3), nor = new Float32Array(n * n * 3), ins = new Float32Array(n * n), idx = [];
-    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const k = j * n + i; pos[k * 3] = field.wx(i); pos[k * 3 + 1] = y; pos[k * 3 + 2] = field.wz(j); nor[k * 3 + 1] = 1; ins[k] = inside(field.wx(i), field.wz(j)); }
+  // A picture of the place itself, for the honey and the water to reflect
+  mirror() {
+    const pm = new THREE.PMREMGenerator(this.renderer); this.shine = pm.fromScene(this.scene, 0, 0.1, 120, { size: 256, position: new THREE.Vector3(MIDDLE.x, 1.6, MIDDLE.z) }).texture; pm.dispose();
+  }
+
+  // A sheet over a pool that follows one of the game's grids. level(x, z): its resting height; churn: also hand the second number to the shader.
+  sheet(field, level, inside, mat, churn) {
+    const n = field.n, pos = new Float32Array(n * n * 3), nor = new Float32Array(n * n * 3), ins = new Float32Array(n * n), base = new Float32Array(n * n), idx = [];
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const k = j * n + i, x = field.wx(i), z = field.wz(j); pos[k * 3] = x; pos[k * 3 + 1] = base[k] = level(x, z); pos[k * 3 + 2] = z; nor[k * 3 + 1] = 1; ins[k] = inside(x, z); }
     for (let j = 0; j < n - 1; j++) for (let i = 0; i < n - 1; i++) { const a = j * n + i, b = a + n; if (Math.max(ins[a], ins[a + 1], ins[b], ins[b + 1]) > -0.25) idx.push(a, b, a + 1, b, b + 1, a + 1); }
-    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3).setUsage(THREE.DynamicDrawUsage)); g.setAttribute('aIn', new THREE.BufferAttribute(ins, 1)); g.setIndex(idx);
+    const g = new THREE.BufferGeometry(), moving = (a, k) => new THREE.BufferAttribute(a, k).setUsage(THREE.DynamicDrawUsage); g.setAttribute('position', moving(pos, 3)); g.setAttribute('normal', moving(nor, 3)); g.setAttribute('aIn', new THREE.BufferAttribute(ins, 1)); if (churn) g.setAttribute('aChurn', moving(field.v, 1)); g.setIndex(idx);
     const m = new THREE.Mesh(g, mat); m.frustumCulled = false; this.scene.add(m);
     m.userData.follow = () => {
       const h = field.h, q = 1 / (2 * field.dx);
-      for (let j = 1; j < n - 1; j++) for (let i = 1; i < n - 1; i++) { const k = j * n + i; pos[k * 3 + 1] = y + h[k]; const nx = (h[k - 1] - h[k + 1]) * q, nz = (h[k - n] - h[k + n]) * q, l = 1 / Math.sqrt(1 + nx * nx + nz * nz); nor[k * 3] = nx * l; nor[k * 3 + 1] = l; nor[k * 3 + 2] = nz * l; }
-      g.attributes.position.needsUpdate = true; g.attributes.normal.needsUpdate = true;
+      for (let k = 0; k < h.length; k++) pos[k * 3 + 1] = base[k] + h[k];
+      for (let j = 1; j < n - 1; j++) for (let i = 1; i < n - 1; i++) { const k = j * n + i, nx = (pos[k * 3 - 2] - pos[k * 3 + 4]) * q, nz = (pos[(k - n) * 3 + 1] - pos[(k + n) * 3 + 1]) * q, l = 1 / Math.sqrt(1 + nx * nx + nz * nz); nor[k * 3] = nx * l; nor[k * 3 + 1] = l; nor[k * 3 + 2] = nz * l; }
+      for (const a of churn ? ['position', 'normal', 'aChurn'] : ['position', 'normal']) g.attributes[a].needsUpdate = true;
     };
-    return m;
+    m.userData.follow(); return m;
+  }
+
+  // Clear things: what they reflect must stay bright even where they themselves are see-through.
+  get glassy() { return 'float shineA = clamp(max(max(totalSpecular.r, totalSpecular.g), totalSpecular.b), 0., 1.), bodyA = diffuseColor.a; diffuseColor.a = bodyA + (1. - bodyA) * shineA; outgoingLight = (totalDiffuse * bodyA + totalSpecular) / max(.001, diffuseColor.a);'; }
+
+  honey() {
+    this.uMe = { value: new THREE.Vector3(0, 0, 0) };
+    const F = this.sim.goo.honey; this.honeyPx = new Uint8Array(F.n * F.n * 4).fill(128); const t = uHoneyH.value = this.honeyTex = new THREE.DataTexture(this.honeyPx, F.n, F.n); t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true;
+    const mat = extend(new THREE.MeshStandardMaterial({ roughness: 0.05, transparent: true, depthWrite: false, envMap: this.shine, envMapIntensity: 1.5 }), { key: 'honey', uniforms: { uMe: this.uMe },
+      vPars: 'attribute float aIn; varying float vIn; varying vec3 vW; varying vec3 vNormal2;', vMain: 'vIn = min(1., aIn); vW = position; vNormal2 = normal;',
+      fPars: `uniform vec3 uMe; varying float vIn; varying vec3 vW; varying vec3 vNormal2;
+        // little air bubbles hanging in it, some way under the surface: a dark rim and a bright spot
+        vec2 air(vec2 p, float size) { vec2 c = floor(p), f = fract(p); vec4 r = texture2D(uNoise, c * .0371 + .013); vec2 o = .3 + .4 * vec2(fract(r.r * 37.), fract(r.g * 53.)); float s = size * (.35 + .65 * fract(r.a * 91.)), d = length(f - o) / s; float on = step(.52, fract(r.b * 17.31 + c.x * .37 + c.y * .71)); return on * vec2(smoothstep(1., .82, d) * smoothstep(.55, .95, d), smoothstep(.42, .1, length(f - o + s * vec2(.32, -.3)) / s)); }`,
+      color: `
+        vec3 V = normalize(cameraPosition - vW); vec2 lean = -V.xz / max(.3, V.y), p = vW.xz - vec2(${f2(HONEY.x)}, ${f2(HONEY.z)});
+        vec2 slow = vec2(-p.y, p.x) * .004 * uTime * .12; vec4 st = texture2D(uNoise, vW.xz * vec2(.085, .055) + slow * .1 + lean * .02), st2 = texture2D(uNoise, vW.xz * .16 + st.rg * .22 + lean * .05);
+        vec3 c = mix(${glsl('#dc9110')}, ${glsl('#ffcb45')}, smoothstep(.35, .68, st2.r)); float a = mix(.16, .44, smoothstep(.3, .7, st.a));
+        vec2 b1 = air((vW.xz + lean * .16 + uTime * .006) * 2.3, .20), b2 = air((vW.xz + lean * .42 - uTime * .004) * 1.5 + 7., .13); vec2 b = b1 * smoothstep(.45, .6, st.b * .0 + st2.a) + b2 * .7;
+        c = mix(c, ${glsl('#8f4a06')}, b.x * .55); c += vec3(1., .85, .5) * b.y * 1.3; a = clamp(a + b.x * .35 + b.y * .6, 0., 1.);
+        a = mix(a, .72, smoothstep(.5, .0, vIn)); float q = distance(vW.xz, uMe.xy); c *= mix(1., mix(.55, 1., smoothstep(.2, .7, q)), uMe.z);
+        diffuseColor = vec4(c, a);`,
+      bump: 'normal = bumpIt(normal, -vViewPosition, (texture2D(uNoise, vW.xz * .045 + uTime * vec2(.0016, .0011)).r + texture2D(uNoise, vW.xz * .11 - uTime * vec2(.0012, .002)).a * .35) * .16);', end: 'totalSpecular = mix(totalSpecular * vec3(1., .80, .42), totalSpecular, smoothstep(.5, 1.6, max(totalSpecular.r, totalSpecular.g))) + vec3(1., .90, .66) * gloss(normal, normalize(vViewPosition)) * mix(.05, .75, smoothstep(.0012, .02, 1. - normalize(vNormal2).y)) * (.6 + .4 * vIn);' + this.glassy });      // soft reflections take on its colour, only the sun stays white
+    this.honeyMesh = this.sheet(F, HONEY.level, HONEY.inside, mat); this.honeyMesh.receiveShadow = true; this.honeyMesh.renderOrder = 2;
   }
 
   quicksand() {
-    this.uMe = { value: new THREE.Vector3(0, 0, 0) };
-    const mat = extend(new THREE.MeshStandardMaterial({ roughness: 0.8 }), { key: 'quicksand', uniforms: { uMe: this.uMe },
-      vPars: 'attribute float aIn; varying float vIn; varying vec3 vW; varying float vH;', vMain: `vIn = aIn; vW = position; vH = position.y - ${SAND_Y.toFixed(3)};`,
-      fPars: `uniform vec3 uMe; varying float vIn; varying vec3 vW; varying float vH; float gWet; float gBump;
-        // smeared along the way it flows, so it reads as slow streaks and not as blotches
-        vec4 flow(vec2 p, float ph, vec2 vel) { vec2 q = (p - vel * ph) * .26, s = normalize(vel + 1e-4) * .034; return (texture2D(uNoise, q - s * 1.5) + texture2D(uNoise, q - s * .5) + texture2D(uNoise, q + s * .5) + texture2D(uNoise, q + s * 1.5)) * .25; }`,
+    this.uMe2 = { value: new THREE.Vector3(0, 0, 0) };
+    const mat = extend(new THREE.MeshStandardMaterial({ roughness: 0.96 }), { key: 'quicksand', uniforms: { uMe: this.uMe2 },
+      vPars: 'attribute float aIn; attribute float aChurn; varying float vIn; varying float vCh; varying vec3 vW;', vMain: 'vIn = aIn; vCh = aChurn; vW = position;',
+      fPars: 'uniform vec3 uMe; varying float vIn; varying float vCh; varying vec3 vW; float gB;' + SANDY,
       color: `
-        vec2 p = vW.xz - vec2(${PIT.x.toFixed(2)}, ${PIT.z.toFixed(2)}); float rr = length(p); vec2 vel = vec2(-p.y, p.x) / (1.1 + rr * .5) * 1.5 - p * .28;   // it turns, and creeps to the middle
-        float a = fract(uTime * .045), b = fract(uTime * .045 + .5), w = abs(a * 2. - 1.); vec4 f = mix(flow(p, a, vel), flow(p + 3.7, b, vel), w);
-        vec4 fine = texture2D(uNoise, vW.xz * 1.3), fine2 = texture2D(uNoise, vW.xz * .47 + .2);
-        float streak = smoothstep(.38, .62, f.r); gWet = smoothstep(.44, .62, f.a) * .75 + .15; gBump = f.r * .10 + f.g * .02 + fine.b * .0012;
-        vec3 c = mix(${glsl('#c29150')}, ${glsl('#dcb271')}, streak); c = mix(c, ${glsl('#98703c')}, gWet * .32); c *= .9 + .1 * fine.b + .1 * fine2.g;
-        c *= 1. + clamp(vH, -.25, .2) * 1.6; c *= mix(.62, 1., smoothstep(.0, .55, vIn));
-        float q = distance(vW.xz, uMe.xy); c *= mix(1., mix(.3, 1., smoothstep(.2, .72, q)), uMe.z); diffuseColor.rgb = c;`,
-      rough: 'roughnessFactor = mix(.9, .42, gWet);', bump: 'normal = bumpIt(normal, -vViewPosition, gBump * smoothstep(22., 5., length(vViewPosition)));' });
-    this.sandMesh = this.sheet(this.sim.sand, SAND_Y, pitInside, mat); this.sandMesh.receiveShadow = true;
+        vec2 p = vW.xz - vec2(${f2(SAND.x)}, ${f2(SAND.z)}); float rr = length(p); grains(vW.xz); vec4 n1 = texture2D(uNoise, vW.xz * .13), n2 = texture2D(uNoise, vW.xz * .41);
+        // ripples like the wind makes, wound into a slow whirl that creeps to the middle; wiped out where the sand has been dug about in
+        float ph = rr * 15. + atan(p.y, p.x) * 3. + (n1.r - .5) * 15. + (n2.r - .5) * 3.5 + uTime * .32, s = fract(ph / 6.28318), rip = smoothstep(0., .72, s) * (1. - smoothstep(.74, 1., s));
+        float churn = smoothstep(.05, .55, vCh + (n2.g - .5) * .25), amp = (1. - churn) * smoothstep(.12, .75, vIn) * smoothstep(.25, 1.1, rr) * (.55 + .7 * n1.a);
+        float lumps = texture2D(uNoise, vW.xz * 1.1).g * .6 + texture2D(uNoise, vW.xz * 2.7).g * .4;
+        gB = rip * .034 * amp + lumps * churn * .075 + gG.r * .0045 + gG2.r * .002;
+        vec3 c = sandy(mix(${glsl('#dfa95c')}, ${glsl('#f1c983')}, n2.r * .6 + n1.a * .4)); c *= mix(1., .80 + .28 * rip, amp); c *= mix(1., .80 + .22 * lumps, churn);
+        c *= mix(.80, 1., smoothstep(0., .5, vIn)); float q = distance(vW.xz, uMe.xy); c *= mix(1., mix(.5, 1., smoothstep(.22, .62, q)), uMe.z); diffuseColor.rgb = c;`,
+      bump: 'normal = bumpIt(normal, -vViewPosition, gB * smoothstep(26., 5., length(vViewPosition)));', end: 'outgoingLight += glint(vW) * 3.2;' });
+    this.sandMesh = this.sheet(this.sim.goo.sand, SAND.level, SAND.inside, mat, true); this.sandMesh.receiveShadow = true;
   }
 
   water() {
     const F = this.sim.murk; this.murkPx = new Uint8Array(F.n * F.n * 4); const t = this.murkTex = new THREE.DataTexture(this.murkPx, F.n, F.n); t.magFilter = t.minFilter = THREE.LinearFilter;
-    const mat = extend(new THREE.MeshStandardMaterial({ roughness: 0.07, transparent: true, depthWrite: false, envMapIntensity: 1.5 }), { key: 'water', uniforms: { uMurk: { value: t } },
-      vPars: 'attribute float aIn; varying float vIn; varying vec3 vW;', vMain: 'vIn = aIn; vW = position;', fPars: 'uniform sampler2D uMurk; varying float vIn; varying vec3 vW; float gFoam; float gMurk;',
+    const mat = extend(new THREE.MeshStandardMaterial({ roughness: 0.07, transparent: true, depthWrite: false, envMap: this.shine, envMapIntensity: 1.3 }), { key: 'water', end: this.glassy, uniforms: { uMurk: { value: t }, uMurkC: this.uMurkC = { value: C('#b5a27c') } },
+      vPars: 'attribute float aIn; varying float vIn; varying vec3 vW;', vMain: 'vIn = aIn; vW = position;', fPars: 'uniform sampler2D uMurk; uniform vec3 uMurkC; varying float vIn; varying vec3 vW; float gFoam; float gMurk;',
       color: `
         gMurk = texture2D(uMurk, (vW.xz - vec2(${(F.cx - F.half).toFixed(3)}, ${(F.cz - F.half).toFixed(3)})) / ${(F.half * 2).toFixed(3)}).r;
         vec4 n1 = texture2D(uNoise, vW.xz * .23 + uTime * vec2(.012, .007)), n2 = texture2D(uNoise, vW.xz * .31 - uTime * vec2(.009, .013));
         float murk = smoothstep(.02, .75, gMurk * (.75 + .6 * n1.r)); vec3 clear = mix(${glsl('#7fdcd6')}, ${glsl('#2aa6b8')}, smoothstep(0., 2.6, vIn));
         gFoam = smoothstep(.55, .8, n2.g + .55 * smoothstep(.38, .04, vIn) - .12) * smoothstep(.5, .1, vIn);
         float facing = clamp(dot(normalize(vNormal), normalize(vViewPosition)), 0., 1.);
-        diffuseColor.rgb = mix(mix(clear, ${glsl('#b5a27c')}, murk), vec3(1.), gFoam * .8);
+        diffuseColor.rgb = mix(mix(clear, uMurkC, murk), vec3(1.), gFoam * .8);
         diffuseColor.a = clamp(mix(.3 + .22 * smoothstep(0., 2.5, vIn), .86, murk) + .5 * pow(1. - facing, 3.) + gFoam * .5, 0., 1.);`,
       rough: 'roughnessFactor = mix(roughnessFactor, .6, gFoam);',
       bump: 'vec4 b1 = texture2D(uNoise, vW.xz * .19 + uTime * vec2(.021, .013)), b2 = texture2D(uNoise, vW.xz * .33 - uTime * vec2(.017, .024)); normal = bumpIt(normal, -vViewPosition, (b1.r + b2.r * .6 + b1.g * .1) * .11);' });
-    this.waterMesh = this.sheet(this.sim.water, WATER_Y, poolInside, mat); this.waterMesh.renderOrder = 2;
+    this.waterMesh = this.sheet(this.sim.water, () => POOL.y, poolInside, mat); this.waterMesh.renderOrder = 2;
   }
 
   // ---- the character ----
@@ -193,17 +258,21 @@ export class Look {
     this.faceTile = ATLAS.tiles.find(t => t.pi === PART.head && t.fi === 4); this.face('calm');
     const map = this.skinTex = new THREE.DataTexture(px, W, H); map.colorSpace = THREE.SRGBColorSpace; map.magFilter = map.minFilter = THREE.NearestFilter; map.needsUpdate = true;
     const coat = this.coatTex = new THREE.DataTexture(this.sim.coat.pixels, W, H); coat.magFilter = coat.minFilter = THREE.LinearFilter; coat.needsUpdate = true;
-    const mat = extend(new THREE.MeshStandardMaterial({ map, roughness: 0.72 }), { key: 'girl', uniforms: { uCoat: { value: coat } },
-      vPars: 'uniform sampler2D uCoat; uniform sampler2D uNoise; attribute vec2 aCoat; varying vec2 vCoat; varying vec3 vL;',
-      vMain: `vCoat = aCoat; vL = position; { float s = texture2D(uCoat, aCoat).r; transformed += objectNormal * smoothstep(.15, .85, s) * (.008 + .03 * texture2D(uNoise, aCoat * vec2(${(W * 0.04 * 0.9).toFixed(3)}, ${(H * 0.04 * 0.9).toFixed(3)})).r); }`,
-      fPars: 'uniform sampler2D uCoat; varying vec2 vCoat; varying vec3 vL; float gCov; float gWetS; float gGr;',
+    const mat = extend(new THREE.MeshStandardMaterial({ map, roughness: 0.72, envMap: this.shine, envMapIntensity: 0.6 }), { key: 'girl', uniforms: { uCoat: { value: coat } },
+      vPars: 'uniform sampler2D uCoat; uniform sampler2D uNoise; attribute vec2 aCoat; varying vec2 vCoat; varying vec3 vW;',
+      vMain: `vCoat = aCoat; { vec4 s = texture2D(uCoat, aCoat); vec2 q = aCoat * vec2(${f2(W * 0.04)}, ${f2(H * 0.04)}); transformed += objectNormal * (smoothstep(.15, .85, s.r) * (.006 + .034 * smoothstep(.25, .8, texture2D(uNoise, q * .9).r)) + s.b * .034); } vW = (modelMatrix * vec4(transformed, 1.)).xyz;`,
+      fPars: 'uniform sampler2D uCoat; varying vec2 vCoat; varying vec3 vW; float gCov; float gWetS; float gGr; float gHon; float gH;' + SANDY + HGLSL,
       color: `
-        vec2 nu = vCoat * vec2(${(W * 0.04).toFixed(3)}, ${(H * 0.04).toFixed(3)}); vec4 m = texture2D(uCoat, vCoat), g1 = texture2D(uNoise, nu * .62), g2 = texture2D(uNoise, nu * 1.9);
-        gGr = g2.b; gCov = smoothstep(-.05, .09, m.r - .2 - (g1.g - .5) * .55 - (g2.b - .5) * .2) * step(.5, diffuseColor.a); diffuseColor.a = 1.; gWetS = m.g;
-        vec3 sandC = mix(${glsl('#eebf7c')}, ${glsl('#fbdcab')}, g2.b) * (.86 + .28 * g1.r); sandC = mix(sandC, sandC * vec3(.74, .60, .46), smoothstep(.1, .7, gWetS));
-        vec3 bare = diffuseColor.rgb * mix(1., .8, gWetS); diffuseColor.rgb = mix(bare, sandC, gCov);`,
-      rough: 'roughnessFactor = mix(mix(.72, .2, gWetS), mix(.98, .62, smoothstep(.2, .8, gWetS)), gCov);',
-      bump: 'normal = bumpIt(normal, -vViewPosition, (gCov * .010 + gCov * gGr * .005) * smoothstep(14., 3., length(vViewPosition)));' });
+        vec2 nu = vCoat * vec2(${f2(W * 0.04)}, ${f2(H * 0.04)}); vec4 m = texture2D(uCoat, vCoat), g1 = texture2D(uNoise, nu * .62), g3 = texture2D(uNoise, nu * 1.7); grains(nu * 1.7 + .5);
+        float open = step(.5, diffuseColor.a); diffuseColor.a = 1.; gWetS = m.g;                // open eyes stay clear
+        gCov = smoothstep(-.03, .05, m.r - .2 - (g1.g - .5) * .55 - (gG.b - .5) * .30) * smoothstep(.04, .16, m.r) * open; gGr = gG.r * .6 + gG2.r * .4;
+        vec3 sandC = sandy(mix(${glsl('#e9b368')}, ${glsl('#f7d796')}, g1.r)) * (.82 + .32 * g3.g); sandC = mix(sandC, sandC * vec3(.72, .60, .47), smoothstep(.12, .8, gWetS));
+        vec3 bare = diffuseColor.rgb * mix(1., .8, gWetS); vec3 c = mix(bare, sandC, gCov);
+        gH = m.b * 1.5; gHon = smoothstep(.05, .13, gH) * mix(.35, 1., open); float thick = smoothstep(.05, 1.15, gH);      // honey: clothes shine through where it is thin
+        vec3 tint = c * mix(vec3(1., .80, .42), vec3(.95, .50, .08), thick) + vec3(.05, .02, 0.); c = mix(c, mix(tint, ${glsl('#efa31a')}, .34 + thick * .54), gHon); diffuseColor.rgb = c;`,
+      rough: 'roughnessFactor = mix(mix(mix(.72, .2, gWetS), mix(1., .7, smoothstep(.2, .8, gWetS)), gCov), .07 + gCov * .12, gHon);',
+      bump: 'normal = bumpIt(normal, -vViewPosition, (gCov * .014 + gCov * gGr * .006 * (1. - gHon * .75) + gH * .020 * gHon) * smoothstep(15., 3., length(vViewPosition)));',
+      end: `outgoingLight += totalSpecular * gHon * 1.4 + vec3(1., .92, .72) * gloss(normal, normalize(vViewPosition)) * gHon * .6 + ${glsl('#ff9a1a')} * gHon * smoothstep(.2, 1.3, gH) * .16; outgoingLight += glint(vW) * gCov * (1. - gHon) * 2.2; outgoingLight = throughHoney(outgoingLight, vW);` });
     this.parts = PARTS.map((p, pi) => { const m = new THREE.Mesh(this.boxFor(p, pi), mat); m.castShadow = m.receiveShadow = true; m.matrixAutoUpdate = false; m.frustumCulled = false; this.scene.add(m); return m; });
     this.blink = 2;
   }
@@ -235,7 +304,7 @@ export class Look {
 
   // ---- grains, drops, bubbles ----
   bits() {
-    const N = this.bN = 700; this.b = { p: new Float32Array(N * 3), v: new Float32Array(N * 3), c: new Float32Array(N * 4), s: new Float32Array(N), life: new Float32Array(N), max: new Float32Array(N), kind: new Uint8Array(N) }; this.bi = 0;
+    const N = this.bN = 1200; this.b = { p: new Float32Array(N * 3), v: new Float32Array(N * 3), c: new Float32Array(N * 4), s: new Float32Array(N), life: new Float32Array(N), max: new Float32Array(N), kind: new Uint8Array(N) }; this.bi = 0;
     const g = new THREE.BufferGeometry(); for (const [n, a, k] of [['position', this.b.p, 3], ['aCol', this.b.c, 4], ['aSize', this.b.s, 1]]) g.setAttribute(n, new THREE.BufferAttribute(a, k).setUsage(THREE.DynamicDrawUsage));
     this.uPx = { value: 1 };
     const m = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { uPx: this.uPx }, vertexShader: 'attribute vec4 aCol; attribute float aSize; uniform float uPx; varying vec4 vC; void main(){ vC = aCol; vec4 p = modelViewMatrix * vec4(position, 1.); gl_PointSize = aSize * uPx / -p.z; gl_Position = projectionMatrix * p; }',
@@ -250,14 +319,78 @@ export class Look {
     for (let i = 0; i < n; i++) { const a = Math.random() * 6.283, q = r * Math.sqrt(Math.random()), o = out * (0.4 + Math.random() * 0.8); this.bit(kind, x + Math.cos(a) * q, y + Math.random() * 0.06, z + Math.sin(a) * q, Math.cos(a) * o, up * (0.35 + Math.random() * 0.8), Math.sin(a) * o, size * (0.6 + Math.random() * 0.8), life * (0.7 + Math.random() * 0.6), cols[Math.random() * cols.length | 0]); }
   }
 
+  // Blobs of honey that fly, fall and lie about; and the threads it pulls between her and the pool
+  goop() {
+    const mat = this.goopMat = extend(new THREE.MeshStandardMaterial({ color: 0xf0a21c, roughness: 0.06, envMap: this.shine, envMapIntensity: 1.6, emissive: 0x9a5200, emissiveIntensity: 0.3 }), { key: 'goop', end: 'outgoingLight += vec3(1., .92, .72) * gloss(normal, normalize(vViewPosition)) * .7;' });
+    const thread = extend(new THREE.MeshStandardMaterial({ color: 0xf5ae2a, roughness: 0.06, envMap: this.shine, envMapIntensity: 1.6, emissive: 0x9a4a00, emissiveIntensity: 0.5 }), { key: 'thread', end: 'outgoingLight += vec3(1., .92, .72) * gloss(normal, normalize(vViewPosition)) * .5;', vMain: 'float pin = abs(position.y * 2. - 1.); transformed.xz *= .22 + .78 * pin * pin * pin;' });      // thick at both ends, thin in between
+    const tube = new THREE.CylinderGeometry(1, 1, 1, 8, 14, true); tube.translate(0, 0.5, 0);
+    this.blobs = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 12, 9), mat, 90); this.threads = new THREE.InstancedMesh(tube, thread, 18);
+    this.bl = Array.from({ length: 90 }, () => ({ on: false })); this.th = Array.from({ length: 18 }, () => ({ on: false })); this.bli = 0;
+    for (const m of [this.blobs, this.threads]) { m.frustumCulled = false; m.castShadow = m === this.blobs; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); this.scene.add(m); }
+  }
+  blob(x, y, z, vx, vy, vz, r) { this.bli = (this.bli + 1) % this.bl.length; Object.assign(this.bl[this.bli], { on: true, x, y, z, vx, vy, vz, r, lie: 0 }); }
+  // pull a thread from a honeyed dot on her, near height y0..y1, to the pool or the ground below
+  thread(y0, y1) {
+    const c = this.sim.coat, w = c.world, t = this.th.find(q => !q.on); if (!t) return;
+    for (let i = 0; i < 40; i++) { const k = Math.random() * c.n | 0, y = w[k * 3 + 1]; if (c.honey[k] < 0.5 || y < y0 || y > y1) continue; const x = w[k * 3], z = w[k * 3 + 2]; Object.assign(t, { on: true, k, x: x + (x - this.sim.p.x) * 0.5, z: z + (z - this.sim.p.z) * 0.5, age: 0, off: 0, r: 0.02 + Math.random() * 0.03, len: 0.7 + Math.random() * 1.1 }); return; }
+  }
+  drawGoop(dt) {
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), a = new THREE.Vector3(), b = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), sc = new THREE.Vector3(), zero = new THREE.Matrix4().makeScale(0, 0, 0), top = (x, z) => HONEY.inside(x, z) > 0 ? HONEY.y + this.sim.goo.honey.sample(x, z) : pitAt(x, z) ? SAND.level(x, z) : poolInside(x, z) > 0 ? POOL.y : 0;
+    this.bl.forEach((d, i) => {
+      if (!d.on) { this.blobs.setMatrixAt(i, zero); return; }
+      if (!d.lie) {
+        d.vy -= 9 * dt; d.x += d.vx * dt; d.y += d.vy * dt; d.z += d.vz * dt; const g = top(d.x, d.z);
+        if (d.y < g && d.vy < 0) { if (g !== 0) { d.on = false; if (HONEY.inside(d.x, d.z) > 0 && d.r > 0.035) this.sim.goo.honey.add(d.x, d.z, 0.3, 0.03); this.blobs.setMatrixAt(i, zero); return; } d.y = g + 0.004; d.lie = 0.001; }
+        const v = Math.hypot(d.vx, d.vy, d.vz); a.set(d.vx, d.vy, d.vz).normalize(); q.setFromUnitVectors(up, a); const l = 1 + Math.min(1.1, v * 0.16); sc.set(d.r / Math.sqrt(l), d.r * l, d.r / Math.sqrt(l));
+      } else { d.lie += dt; const w = Math.min(1, d.lie * 5), f = Math.max(0, 1 - Math.max(0, d.lie - 7) / 3); if (!f) d.on = false; q.identity(); sc.set(d.r * (1 + 1.3 * w) * f, d.r * (1 - 0.72 * w) * f, d.r * (1 + 1.3 * w) * f); }      // it lies there as a little puddle, then soaks away
+      this.blobs.setMatrixAt(i, m.compose(b.set(d.x, d.y, d.z), q, sc));
+    });
+    const w = this.sim.coat.world; this.th.forEach((t, i) => {
+      if (!t.on) { this.threads.setMatrixAt(i, zero); return; } t.age += dt; a.set(w[t.k * 3], w[t.k * 3 + 1], w[t.k * 3 + 2]); b.set(t.x, top(t.x, t.z) - 0.01, t.z); const long = a.distanceTo(b);
+      if (!t.off && (long > t.len || t.age > 2.6)) { t.off = 0.001; if (long > 0.25) this.blob((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2, 0, 0, 0, 0.018 + t.r * 0.35); }
+      if (t.off) { t.off += dt * 4; if (t.off >= 1 || a.y < b.y) { t.on = false; this.threads.setMatrixAt(i, zero); return; } a.lerp(b, t.off * t.off); }                      // it has snapped: the upper end drops back
+      const l = a.distanceTo(b), r = t.r / (1 + l * 1.3); if (a.y < b.y || l < 0.02) { this.threads.setMatrixAt(i, zero); return; } a.sub(b).normalize(); q.setFromUnitVectors(up, a); this.threads.setMatrixAt(i, m.compose(b, q, sc.set(r, l, r)));
+    });
+    this.blobs.instanceMatrix.needsUpdate = this.threads.instanceMatrix.needsUpdate = true;
+  }
+
+  // Three small bees going about their business over the honey
+  bees() {
+    const P = [[0, 0, 0.09, 0.15, 0.13, 0.09, '#f7c53b'], [0, 0, 0.01, 0.152, 0.132, 0.07, '#4a3222'], [0, 0, -0.06, 0.15, 0.13, 0.07, '#f7c53b'], [0, 0, -0.12, 0.13, 0.11, 0.05, '#4a3222'], [0, 0.01, 0.155, 0.11, 0.1, 0.05, '#4a3222'], [0.1, 0.09, 0, 0.17, 0.012, 0.09, '#f4fbff'], [-0.1, 0.09, 0, 0.17, 0.012, 0.09, '#f4fbff']]; this.beeP = P;
+    const m = this.beeM = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ roughness: 0.8 }), P.length * 3); for (let b = 0; b < 3; b++) P.forEach((p, i) => m.setColorAt(b * P.length + i, C(p[6]))); m.castShadow = true; m.frustumCulled = false; this.scene.add(m);
+  }
+  drawBees(t) {
+    const m = new THREE.Matrix4(), o = new THREE.Matrix4(), P = this.beeP, at = (b, t) => { const u = t * (0.23 + b * 0.05) + b * 2.1; return [HONEY.x + Math.sin(u) * (3.6 + b * 0.8) + Math.sin(u * 2.7) * 0.5, 2.15 + b * 0.3 + Math.sin(u * 3.1) * 0.22, HONEY.z - 1 + Math.cos(u * 1.3 + b) * (3.0 + b * 0.6)]; };
+    for (let b = 0; b < 3; b++) { const p = at(b, t), n = at(b, t + 0.1); m.makeRotationY(Math.atan2(n[0] - p[0], n[2] - p[2])).setPosition(p[0], p[1] + Math.sin(t * 9 + b) * 0.012, p[2]); P.forEach((q, i) => { o.makeScale(q[3], q[4], q[5]); if (i > 4) o.premultiply(new THREE.Matrix4().makeRotationZ(Math.sin(t * 70 + b) * 0.6 * Math.sign(q[0]))); o.setPosition(q[0], q[1], q[2]); this.beeM.setMatrixAt(b * P.length + i, o.premultiply(m)); }); }
+    this.beeM.instanceMatrix.needsUpdate = true;
+  }
+
   happened(e) {
-    const S = this.S ||= ['#e2bb78', '#c99a55', '#f0d49b', '#b5843f'].map(C), W = this.Wc ||= ['#e9fbff', '#b5ecf2', '#ffffff'].map(C), G = this.Gc ||= ['#fff6c9', '#ffffff', '#ffe08a'].map(C), sy = SAND_Y + 0.03, wy = WATER_Y + 0.03;
-    if (e.type === 'plunge' && e.speed > 2.5) this.spray(0, 14 + e.speed * 9 | 0, e.x, sy, e.z, 0.4, 0.5 + e.speed * 0.2, 1 + e.speed * 0.38, 0.055, 1.0, S);
-    if (e.type === 'heave') this.spray(0, 9, e.x, sy, e.z, 0.38, 0.7, 1.7, 0.05, 0.7, S);
-    if (e.type === 'pop') this.spray(0, 34, e.x, sy, e.z, 0.35, 1.3, 3.4, 0.055, 1.0, S);
-    if (e.type === 'bubble') this.spray(0, 5, e.x, sy + 0.05, e.z, 0.08, 0.5, 1.3, 0.045, 0.5, S);
-    if (e.type === 'burp') this.spray(0, 110, e.x, sy, e.z, 0.5, 2.0, 8, 0.07, 1.6, S);
-    if (e.type === 'land' || (e.type === 'step' && this.sim.coat.sand[this.sim.coat.range[PART.legL][0]] > 0.3)) this.spray(0, e.type === 'land' ? 7 : 2, e.x, 0.03, e.z, 0.25, 0.7, 0.8, 0.035, 0.5, S);
+    const S = this.S ||= ['#e8c284', '#cf9f5c', '#f7e0b0', '#b98a4b', '#fff0d2'].map(C), W = this.Wc ||= ['#e9fbff', '#b5ecf2', '#ffffff'].map(C), G = this.Gc ||= ['#fff6c9', '#ffffff', '#ffe08a'].map(C), wy = POOL.y + 0.03;
+    if (e.kind === 'honey') {
+      const y = HONEY.y + 0.03, toss = (n, r, out, up, size) => { for (let i = 0; i < n; i++) { const a = Math.random() * 6.283, o = out * (0.5 + Math.random() * 0.8); this.blob(e.x + Math.cos(a) * r, y, e.z + Math.sin(a) * r, Math.cos(a) * o, up * (0.5 + Math.random() * 0.6), Math.sin(a) * o, size * (0.6 + Math.random() * 0.8)); } };
+      if (e.type === 'plunge' && e.speed > 2.5) toss(4 + e.speed * 1.6 | 0, 0.42, 0.5 + e.speed * 0.13, 0.8 + e.speed * 0.27, 0.05);
+      if (e.type === 'heave') { toss(2, 0.4, 0.5, 1.1, 0.035); for (let i = 0; i < 3; i++) this.thread(y - 0.05, y + 0.3); }
+      if (e.type === 'pop') { toss(6, 0.36, 0.9, 2.4, 0.045); for (let i = 0; i < 11; i++) this.thread(y - 0.4, y + 0.5); }
+      if (e.type === 'out') for (let i = 0; i < 4; i++) this.thread(-0.2, 0.5);
+      if (e.type === 'burp') { toss(22, 0.45, 1.7, 6, 0.065); for (let i = 0; i < 8; i++) this.thread(-3, 0.3); }
+      return;
+    }
+    if (e.kind === 'sand') {
+      const y = SAND.level(e.x, e.z) + 0.03, dust = (n, up) => { for (let i = 0; i < n; i++) { const a = Math.random() * 6.283; this.bit(2, e.x + Math.cos(a) * 0.4, y + 0.1, e.z + Math.sin(a) * 0.4, Math.cos(a) * 0.9, up * Math.random(), Math.sin(a) * 0.9, 0.3, 1.1, S[2]); } };
+      if (e.type === 'plunge' && e.speed > 2.5) { this.spray(0, 40 + e.speed * 22 | 0, e.x, y, e.z, 0.42, 0.5 + e.speed * 0.22, 1 + e.speed * 0.4, 0.036, 1.0, S); dust(6, 0.8); }
+      if (e.type === 'heave') this.spray(0, 26, e.x, y, e.z, 0.4, 0.75, 1.7, 0.032, 0.7, S);
+      if (e.type === 'pop') { this.spray(0, 95, e.x, y, e.z, 0.36, 1.3, 3.4, 0.036, 1.0, S); dust(4, 0.8); }
+      if (e.type === 'wade') this.spray(0, 8, e.x, y, e.z, 0.4, 0.4, 0.7, 0.03, 0.5, S);
+      if (e.type === 'bubble') this.spray(0, 14, e.x, y + 0.05, e.z, 0.08, 0.5, 1.3, 0.03, 0.5, S);
+      if (e.type === 'burp') { this.spray(0, 330, e.x, y, e.z, 0.5, 2.0, 8, 0.042, 1.6, S); dust(9, 2); }
+      return;
+    }
+    if (e.type === 'drip') this.blob(e.x, e.y, e.z, 0, -0.1, 0, 0.022 + Math.random() * 0.014);
+    if (e.type === 'trickle') for (let i = 0; i < 3; i++) this.bit(0, e.x + (Math.random() - 0.5) * 0.05, e.y, e.z + (Math.random() - 0.5) * 0.05, (Math.random() - 0.5) * 0.2, 0, (Math.random() - 0.5) * 0.2, 0.024 + Math.random() * 0.014, 0.9, S[Math.random() * 5 | 0]);
+    if (e.type === 'land' && this.sim.coat.sandy > 0.05) this.spray(0, 10 + this.sim.coat.sandy * 40 | 0, e.x, 0.25, e.z, 0.3, 0.6, 0.6, 0.03, 0.7, S);
+    if (e.type === 'step' && e.sandy) this.spray(0, 4, e.x, 0.03, e.z, 0.15, 0.4, 0.6, 0.026, 0.4, S);
+    if (e.type === 'step' && this.sim.coat.sticky > 0.05) this.thread(0, 0.12);
     if (e.type === 'splash') this.spray(1, 24 + e.speed * 10 | 0, e.x, wy, e.z, 0.4, 0.8 + e.speed * 0.2, 1.4 + e.speed * 0.45, 0.06, 1.0, W);
     if (e.type === 'stroke') this.spray(1, 26, e.x, wy, e.z, 0.4, 1.1, 2.6, 0.05, 0.8, W);
     if (e.type === 'clean') for (let i = 0; i < 26; i++) { const a = i / 26 * 6.283; this.bit(3, e.x + Math.cos(a) * 0.45, Math.max(0, e.y) + 0.3 + (i % 5) * 0.35, e.z + Math.sin(a) * 0.45, Math.cos(a) * 0.5, 0.5 + (i % 3) * 0.2, Math.sin(a) * 0.5, 0.075, 1.3, G[i % 3]); }
@@ -268,7 +401,7 @@ export class Look {
       if (b.life[i] <= 0) { b.s[i] = 0; continue; } b.life[i] -= dt; const k = i * 3, kind = b.kind[i];
       if (kind < 2) { b.v[k + 1] -= 9.5 * dt; } else { const f = Math.exp(-1.6 * dt); b.v[k] *= f; b.v[k + 1] *= f; b.v[k + 2] *= f; }
       b.p[k] += b.v[k] * dt; b.p[k + 1] += b.v[k + 1] * dt; b.p[k + 2] += b.v[k + 2] * dt;
-      if (kind < 2 && b.v[k + 1] < 0) { const x = b.p[k], z = b.p[k + 2], y = pitInside(x, z) > 0 ? SAND_Y : poolInside(x, z) > 0 ? WATER_Y : 0.015; if (b.p[k + 1] < y) { b.p[k + 1] = y + 0.004; b.v.fill(0, k, k + 3); b.life[i] = Math.min(b.life[i], kind ? 0.06 : 0.35); } }
+      if (kind < 2 && b.v[k + 1] < 0) { const x = b.p[k], z = b.p[k + 2], pit = pitAt(x, z), y = pit ? pit.level(x, z) : poolInside(x, z) > 0 ? POOL.y : 0.015; if (b.p[k + 1] < y) { b.p[k + 1] = y + 0.004; b.v.fill(0, k, k + 3); b.life[i] = Math.min(b.life[i], kind ? 0.06 : 0.35); } }
       const q = Math.max(0, b.life[i] / b.max[i]); b.c[i * 4 + 3] = kind === 2 ? 0.26 * Math.min(1, q * 2) * Math.min(1, (1 - q) * 6) : Math.min(1, q * 4); if (kind === 2) b.s[i] += dt * 0.35;
     }
     for (const n of ['position', 'aCol', 'aSize']) this.bGeo.attributes[n].needsUpdate = true;
@@ -279,12 +412,14 @@ export class Look {
     this.parts.forEach((m, i) => { m.matrix.copy(s.pose.mats[i]); m.matrixWorldNeedsUpdate = true; });
     s.coat.toPixels(); this.coatTex.needsUpdate = true;
     this.blink -= dt; if (this.blink < -0.12) this.blink = 1.8 + Math.random() * 3.5; this.face(this.blink < 0 && s.mood !== 'shut' ? 'shut' : s.mood);
-    this.sandMesh.userData.follow(); this.waterMesh.userData.follow();
+    const hf = s.goo.honey; if (hf.busy > -0.5) { this.honeyMesh.userData.follow(); for (let i = 0; i < hf.h.length; i++) this.honeyPx[i * 4] = Math.max(0, Math.min(255, 128 + hf.h[i] * 318.75)); this.honeyTex.needsUpdate = true; }
+    if (s.goo.sand.busy > -0.5) this.sandMesh.userData.follow(); this.waterMesh.userData.follow();
+    this.uMurkC.value.set(0xb5a27c).lerp(this.murkGold ||= C('#d39a3a'), s.murkHoney);
     const mk = s.murk.h; for (let i = 0; i < mk.length; i++) this.murkPx[i * 4] = mk[i] * 255; this.murkTex.needsUpdate = true;
-    this.uMe.value.set(p.x, p.z, Math.min(1, p.sand * 3) * (p.sand > BODY_H ? Math.max(0.35, 1 - (p.sand - BODY_H) * 3) : 1));
-    if (s.washing > 0.0004 && Math.random() < dt * 40) this.bit(2, p.x + (Math.random() - 0.5) * 0.7, WATER_Y - Math.random() * 0.9, p.z + (Math.random() - 0.5) * 0.7, (Math.random() - 0.5) * 0.6, -0.1, (Math.random() - 0.5) * 0.6, 0.26, 1.8, C('#b5a27c'));
+    const dark = Math.min(1, p.goo * 3) * (p.goo > BODY_H ? Math.max(0.35, 1 - (p.goo - BODY_H) * 3) : 1); this.uMe.value.set(p.x, p.z, p.kind === 'honey' ? dark : 0); this.uMe2.value.set(p.x, p.z, p.kind === 'sand' ? dark : 0);
+    if (s.washing > 0.0004 && Math.random() < dt * 40) this.bit(2, p.x + (Math.random() - 0.5) * 0.7, POOL.y - Math.random() * 0.9, p.z + (Math.random() - 0.5) * 0.7, (Math.random() - 0.5) * 0.6, -0.1, (Math.random() - 0.5) * 0.6, 0.26, 1.8, this.uMurkC.value);
     if (s.drip > 0 && Math.random() < dt * 14 * s.drip) this.bit(1, p.x + (Math.random() - 0.5) * 0.5, p.y + 0.3 + Math.random() * 1.1, p.z + (Math.random() - 0.5) * 0.4, 0, 0, 0, 0.035, 0.6, C('#d8f6fb'));
-    this.drawBits(dt); this.clouds.position.x = Math.sin(s.time * 0.01) * 6;
+    this.drawBits(dt); this.drawGoop(dt); this.drawBees(s.time); this.clouds.position.x = Math.sin(s.time * 0.01) * 6;
     this.camera.position.copy(cam.pos); this.camera.lookAt(cam.at); this.dome.position.copy(cam.pos);
     this.uPx.value = this.renderer.domElement.height / (2 * Math.tan(this.camera.fov * Math.PI / 360));
     this.renderer.render(this.scene, this.camera);
