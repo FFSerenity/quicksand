@@ -17,8 +17,8 @@ A little 3D game for iPad and touch screens: jump into the honey or the quicksan
 
 Still a prototype: the feel comes first, more things to do come later.
 
-## A new look, being tried out
-https://ffserenity.github.io/quicksand/?new shows the same game as a storybook: thick grass, lavender, fluffy trees, misty mountains, a rounder character. The rules are the same code; only `src/painted.js` and the character's shape in `src/body.js` differ. On a slow device it thins the grass before it lowers the sharpness.
+## Two looks
+The game is drawn as a storybook: thick grass, lavender, fluffy trees, misty mountains, a round character. The first look, made of blocks, is still there with `?old` at the end of the address. The rules are the same code; only `src/painted.js` and the character's shape in `src/body.js` differ. On a slow device it thins the grass before it lowers the sharpness.
 
 ## Changing how it feels
 Open the game with `?tune` at the end of the address for sliders, separate ones for the honey and the sand (how fast you sink, how much a jump helps, ...). They are remembered on that device, and only used while `?tune` is there. The numbers themselves are in `src/config.js`.
@@ -26,7 +26,7 @@ Open the game with `?tune` at the end of the address for sliders, separate ones 
 ## Working on it
 - `npm install`, then `npm run dev` and open http://localhost:5195
 - `npm test` plays the game by script and checks the rules in both pools (sinking, the line on the body, getting out, dripping, washing, mashing every button for 40 minutes)
-- `node --import ./test/painted.mjs test/play.mjs` does the same for the new look
+- `node --import ./test/painted.mjs test/play.mjs` does the same for the storybook look
 - `npm run build` writes `game.js` and `painted.js`, which are what the page loads; commit them. GitHub Pages serves the `main` branch as it is.
 
 | File | What it does |
