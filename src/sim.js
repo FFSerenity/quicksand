@@ -10,7 +10,7 @@ export function seeded(a) { return () => { a = (a + 0x6d2b79f5) | 0; let t = Mat
 
 // The two places she can be in. out(x, z): how far outside of it a point is.
 const MEADOW = { pitAt, poolInside, ground: groundHeight, solids: SOLIDS, out: (x, z) => Math.hypot(x - MIDDLE.x, z - MIDDLE.z) - PLAY_R };
-const BELOW = CAVE && { pitAt: () => null, poolInside: () => -9, ground: CAVE.ground, solids: CAVE.solids, out: (x, z) => 0.8 - CAVE.inside(x, z) };
+const BELOW = CAVE && { pitAt: () => null, poolInside: () => -9, ground: CAVE.ground, solids: CAVE.solids, out: (x, z) => 0.5 - CAVE.inside(x, z) };
 
 export class Sim {
   constructor(seed = 7) {

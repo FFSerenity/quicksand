@@ -177,7 +177,8 @@ console.log('12. The cave');
     ok(b.s.trip.open && b.count('bloom') === 1, 'with all five the lotus opens'); const t = b.run(25, { go: [0, 0], until: () => b.count('burp') > 0 }); ok(t !== null, `and lifts her back up (${f(t ?? -1, 1)} s)`); b.run(4, { until: onLand }); ok(onLand(b.s) && Math.hypot(b.s.p.x - RAINBOW.x, b.s.p.z - RAINBOW.z) < 7, `she comes out where she went in, after ${f(b.s.time - t0, 0)} s below`);
     ok(b.s.coat.coverage() > before - 0.02 && b.s.coat.hue.every((h, k) => h === hues[k] || b.s.coat.sand[k] < 0.3), 'with all her colours still on'); ok(b.s.orbit > 60, 'and the stars go with her'); }
   { const b = new Bot({ at: sunk(HONEY, 1.7) }); b.run(20, { until: inn }); const t = b.run(130, { until: s => s.trip.open }); ok(t !== null, `if she finds none of them they come to her in the end (${f(t ?? -1, 0)} s)`); }
-  { let out = 0; for (let i = 0; i < 24; i++) { const a = i / 24 * 6.283, b = new Bot({ at: sunk(SAND, 1.7) }); b.run(20, { until: inn }); b.run(9, { go: [Math.cos(a) * 30, Math.sin(a) * 30], tap: 1.1 }); if (CAVE.inside(b.s.p.x, b.s.p.z) < 0.6) out++; } ok(out === 0, 'she cannot get out through the walls'); }
+  { let tight = 99, cam = 99; for (const s of CAVE.stars) tight = Math.min(tight, CAVE.reach(Math.atan2(s.z, s.x), s.y) - Math.hypot(s.x, s.z)); for (const k in CAVE.holes) { const h = CAVE.holes[k], yaw = Math.atan2(-h.x, -h.z); let best = 0; for (const off of [0.85, -0.85, 0]) { let d = 1; while (d < 6.4 && !CAVE.shut(h.x - Math.sin(yaw + off) * d, CAVE.ground(h.x, h.z) + 1.12 + 0.13 * d, h.z - Math.cos(yaw + off) * d)) d += 0.2; best = Math.max(best, d); } cam = Math.min(cam, best); } ok(tight > 6, `every star is well in front of the stone (${f(tight, 1)} m at the nearest)`); ok(cam > 6, `there is room for the camera wherever she lands (${f(cam, 1)} m)`); }
+  { let out = 0; for (let i = 0; i < 24; i++) { const a = i / 24 * 6.283, b = new Bot({ at: sunk(SAND, 1.7) }); b.run(20, { until: inn }); b.run(9, { go: [Math.cos(a) * 30, Math.sin(a) * 30], tap: 1.1 }); if (CAVE.inside(b.s.p.x, b.s.p.z) < 0.4) out++; } ok(out === 0, 'she cannot get out through the walls'); }
 };
 
 // one job per game; every other child hardly ever jumps, so she gets to the bottom too
@@ -191,7 +192,7 @@ for (let g = 0; g < GAMES; g++) JOBS['9.' + (g + 1)] = () => {
     b.step({ x: Math.sin(dir) * move, z: Math.cos(dir) * move, jump: r() < (g % 2 ? 0.002 : 0.05), held: hold, pick: r() < 0.05 ? (r() < 0.5 ? 1 : -1) : 0 });
     if (![p.x, p.y, p.z, p.vx, p.vy, p.vz, p.yaw, b.s.goo.honey.sample(p.x, p.z), b.s.goo.sand.sample(p.x, p.z), b.s.water.sample(p.x, p.z), b.s.coat.honey[7], b.s.dye[0].h[820]].every(Number.isFinite)) { nan = true; break; }
     if (b.s.cannon) { still = 0; continue; }
-    if (b.s.trip) { still = 0; if (b.s.trip.phase === 'in' && (CAVE.inside(p.x, p.z) < 0.5 || p.y < CAVE.ground(p.x, p.z) - 0.03)) outside = true; continue; }
+    if (b.s.trip) { still = 0; if (b.s.trip.phase === 'in' && (CAVE.inside(p.x, p.z) < 0.4 || p.y < CAVE.ground(p.x, p.z) - 0.03)) outside = true; continue; }
     if (Math.hypot(p.x - MIDDLE.x, p.z - MIDDLE.z) > PLAY_R + 0.3) outside = true;
     if (!p.spit && p.y < groundHeight(p.x, p.z) - 0.02) { under = true; worst = Math.min(worst, p.y - groundHeight(p.x, p.z)); }
     if (Math.hypot(p.x - lx, p.z - lz) > 0.6) { lx = p.x; lz = p.z; still = 0; } else if (++still > stuck) stuck = still;

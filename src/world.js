@@ -67,24 +67,30 @@ export const AIMS = HOUSE ? [...PITS, POOL].sort((a, b) => Math.atan2(b.x - HOUS
 
 // The glowing cave under the pools (painted look only). It is a place of its own, with its own middle at 0, 0.
 export const CAVE = PAINTED ? (() => {
-  const wall = a => 12.6 + 0.9 * Math.sin(2 * a + 0.6) + 0.55 * Math.sin(5 * a + 2) + 0.35 * Math.sin(9 * a), inside = (x, z) => wall(Math.atan2(z, x)) - Math.hypot(x, z);
+  // wall: how far she can walk. rock: where the stone is, well behind that, so that there is room for the camera and for things to look at.
+  const TAU = Math.PI * 2, wall = a => 13.7 + 0.8 * Math.sin(2 * a + 0.6) + 0.45 * Math.sin(5 * a + 2) + 0.25 * Math.sin(9 * a), inside = (x, z) => wall(Math.atan2(z, x)) - Math.hypot(x, z);
+  const rock = a => 22.2 + 0.7 * Math.sin(3 * a + 1.2) + 0.4 * Math.sin(7 * a), top = 13.5, reach = (a, y) => rock(a) * (1 - Math.min(1, Math.max(0, y) / top) ** (1 / 0.6)) ** 0.25;      // reach: the same at height y, for the stone leans in
   const shore = a => 5.1 + 0.45 * Math.sin(3 * a + 1) + 0.22 * Math.sin(5 * a + 0.4), lake = { y: -0.07, r: 5.7, inside: (x, z) => shore(Math.atan2(z, x)) - Math.hypot(x, z) };
-  const ceiling = (x, z) => { const q = Math.min(1, Math.hypot(x, z) / wall(Math.atan2(z, x))); return 10.8 * Math.pow(1 - q ** 4, 0.6); };
+  const ceiling = (x, z) => top * Math.pow(1 - Math.min(1, Math.hypot(x, z) / rock(Math.atan2(z, x))) ** 4, 0.6);
   // where each pool comes through the roof, and the heap of it underneath
   const holes = { honey: { x: -6.5, z: 4.1 }, sand: { x: 6.8, z: 3.7 }, rainbow: { x: 0.9, z: -7.7 } };
   // springy mushrooms: h how high the cap is, up how hard it throws her
   const caps = [{ x: -5.5, z: -6.2, r: 0.95, h: 0.7, up: 9.6 }, { x: 6.5, z: -4.5, r: 0.92, h: 0.7, up: 9.4 }, { x: 8.5, z: -5.9, r: 1.25, h: 1.9, up: 10.2 }];
   const stars = [{ x: 0.4, y: 1.0, z: 8.4 }, { x: -9.5, y: 1.0, z: -1.7 }, { x: -5.5, y: 3.7, z: -6.2 }, { x: 3.3, y: 0.95, z: 2.5 }, { x: 8.5, y: 5.0, z: -5.9 }];
-  const crystals = [[-10.9, -3.6, 1.25], [-11.0, 0.5, 1.1], [-8.9, 8.3, 1.2], [-3.4, 10.9, 0.95], [3.9, 10.8, 1.2], [10.9, 5.6, 1.1], [11.4, -1.2, 1.35], [5.2, -10.2, 1.1], [-2.6, -10.9, 1.3], [-8.0, -9.0, 1.0]].map(([x, z, s]) => ({ x, z, s, r: 0.62 * s, h: 2 }));
-  const shrooms = [[-10.4, 4.0, 3.6], [-6.2, 9.8, 4.4], [7.3, 9.0, 4.0], [11.0, 2.2, 3.2], [10.6, -5.9, 5.6], [2.6, -11.4, 4.8], [-5.6, -9.7, 4.2], [-9.4, -6.0, 3.4]].map(([x, z, h]) => ({ x, z, h, r: 0.2 }));
+  // round the edge of where she can go
+  const crystals = [[-10.9, -3.6, 1.25], [-11.0, 0.5, 1.1], [-8.9, 8.3, 1.2], [-3.4, 10.9, 0.95], [3.9, 10.8, 1.2], [10.9, 5.6, 1.1], [11.4, -1.2, 1.35], [5.2, -10.2, 1.1], [-2.6, -10.9, 1.3], [-8.0, -9.0, 1.0]].map(([x, z, s]) => ({ x: x * 1.17, z: z * 1.17, s, r: 0.62 * s, h: 2 }));
+  // (in line with the gaps between the pictures on the wall, so that they don't stand in front of one)
+  const shrooms = [[0, 3.4, -0.13], [1, 4.2, 0.10], [2, 3.6, -0.10], [3, 4.4, 0.11], [4, 3.8, 0.12], [5, 3.6, -0.10], [7, 4.4, 0.10], [8, 3.8, -0.11]].map(([k, h, off]) => { const a = k / 9 * TAU + off, d = wall(a) + 2.0; return { x: Math.cos(a) * d, z: Math.sin(a) * d, h, r: 0.2 }; });
+  // out of her reach, by the stone: giants, standing between the nine pictures on the wall
+  const far = Array.from({ length: 9 }, (_, k) => { const a = k / 9 * TAU, d = rock(a) - 3.4, big = k % 2 === 0; return { x: Math.cos(a) * d, z: Math.sin(a) * d, big, h: big ? 6.2 + (k * 7 % 5) * 0.4 : 0, s: big ? 0 : 2.3 + (k * 3 % 4) * 0.16 }; });
   const ground = (x, z) => {
-    const d = Math.hypot(x, z), l = lake.inside(x, z), w = inside(x, z); let y = 0.05 * Math.sin(x * 0.9 + z * 0.4) * Math.cos(z * 0.8 - x * 0.3) + 0.9 * smooth(1.5, -0.4, w);
+    const d = Math.hypot(x, z), l = lake.inside(x, z), e = -inside(x, z); let y = 0.05 * Math.sin(x * 0.9 + z * 0.4) * Math.cos(z * 0.8 - x * 0.3) + 0.45 * smooth(-1.3, 0.3, e) + 0.5 * smooth(0.3, 4, e) + (e > 0 ? 0.28 * smooth(0, 2, e) * Math.sin(x * 0.7 + 1) * Math.sin(z * 0.6) : 0);
     if (l > 0) y = y * smooth(1, 0, l) - 0.34 * smooth(0, 1.1, l); if (d < 2) y += 0.46 * smooth(1.95, 1.25, d);
     for (const k in holes) { const q = Math.hypot(x - holes[k].x, z - holes[k].z) / 1.7; if (q < 1) y += 0.62 * (1 - q * q) ** 2; } return y;
   };
-  return { inside, lake, ceiling, holes, caps, stars, crystals, shrooms, ground, wall, solids: [...crystals, ...shrooms, ...caps.map(c => ({ x: c.x, z: c.z, r: c.r * 0.82, h: c.h }))],
-    // may the camera be here?
-    shut: (x, y, z) => inside(x, z) < 1.75 || y < ground(x, z) + 0.4 || y > ceiling(x, z) - 1.9 || crystals.some(q => y < 2.4 * q.s && Math.hypot(x - q.x, z - q.z) < q.s) || caps.some(q => y < q.h + 0.8 && y > q.h - 0.7 && Math.hypot(x - q.x, z - q.z) < q.r + 0.3) };
+  return { inside, lake, ceiling, holes, caps, stars, crystals, shrooms, far, ground, wall, rock, reach, top, solids: [...crystals, ...shrooms, ...caps.map(c => ({ x: c.x, z: c.z, r: c.r * 0.82, h: c.h }))],
+    // may the camera be here? Only stone and ground keep it out: whatever else gets in its way opens up (makeWay in cave.js)
+    shut: (x, y, z) => Math.hypot(x, z) > reach(Math.atan2(z, x), y) - 2.4 || y < ground(x, z) + 0.4 || y > ceiling(x, z) - 2.2 };
 })() : null;
 
 // Things she can't walk through
