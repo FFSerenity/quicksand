@@ -133,7 +133,11 @@ export class Coat {
     this.runT += dt; if (this.runT < 0.05) return; const step = Math.min(0.1, this.runT) * T.honeyRun; this.runT = 0;
     const { honey, world, vary } = this; let k0 = 0;
     for (const t of ATLAS.tiles) {
-      const size = t.nu * t.nv, base = k0; k0 += size; if (t.fi === 2 || t.fi === 3) continue;       // the sides only
+      const size = t.nu * t.nv, base = k0; k0 += size;
+      if (t.fi === 2 || t.fi === 3) {                          // tops and undersides have no 'down' of their own; on the round girl they thin out along with the sides
+        if (PAINTED) for (let k = base; k < k0; k++) if (honey[k] > T.honeyFilm) honey[k] -= (honey[k] - T.honeyFilm) * Math.min(1, step * 1.1);
+        continue;
+      }
       const top = world[base * 3 + 1], low = world[(base + size - t.nu) * 3 + 1], fall = top - low; if (Math.abs(fall) < 0.08) continue;
       const down = fall > 0 ? t.nu : -t.nu, steep = Math.min(1, Math.abs(fall) / (t.nv * 0.034));
       for (let i = 0; i < t.nu; i++) {

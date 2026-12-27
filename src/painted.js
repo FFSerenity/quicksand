@@ -231,6 +231,10 @@ export class Painted extends Look {
       }
       for (let j = 0; j < sv; j++) for (let i = 0; i < su; i++) { const a = base + j * (su + 1) + i, b = a + su + 1; idx.push(a, b, a + 1, b, b + 1, a + 1); }
     }
+    // where two sides meet, the dots lie on top of each other: give them one direction, or a thick coat would push them apart and leave a crack
+    const meet = new Map(), key = i => Math.round(pos[i] * 2000) + ',' + Math.round(pos[i + 1] * 2000) + ',' + Math.round(pos[i + 2] * 2000);
+    for (let i = 0; i < pos.length; i += 3) { const k = key(i), m = meet.get(k) || meet.set(k, [0, 0, 0]).get(k); for (let q = 0; q < 3; q++) m[q] += nor[i + q]; }
+    for (let i = 0; i < pos.length; i += 3) { const m = meet.get(key(i)), l = Math.hypot(...m) || 1; for (let q = 0; q < 3; q++) nor[i + q] = m[q] / l; }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('aCoat', new THREE.Float32BufferAttribute(cu, 2)); g.setIndex(idx); return g;
   }
 
