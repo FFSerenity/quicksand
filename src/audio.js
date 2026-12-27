@@ -1,5 +1,5 @@
 // Every sound is made here from noise and tones; there are no sound files.
-let ac, out, hall, pad, noise, grit, loops = {}, muted = false;
+let ac, out, hall, noise, grit, loops = {}, muted = false;
 const rnd = (a, b) => a + Math.random() * (b - a);
 
 // Call from a touch or a key: browsers only allow sound after one.
@@ -75,8 +75,8 @@ const SOUNDS = {
   star(e) { const n = 5 + (4 - e.left) * 1; [0, 2, 4, 7].forEach((k, i) => bell(n + k, 0.15, i * 0.09)); bell(n + 9, 0.08, 0.42, 1.8); },
   boing() { tone('sine', 150, 430, 0.32, 0.6, 0, 0.14); tone('triangle', 300, 620, 0.22, 0.14, 0.02, 0.1); bell(7 + Math.random() * 4 | 0, 0.09, 0.1); },
   stir() { bell(9 + Math.random() * 6 | 0, 0.035); hiss('bandpass', rnd(900, 1500), 2300, 0.16, 0.08, 1); }, plash() { hiss('bandpass', 2200, 700, 0.45, 0.4, 0.7); for (let i = 0; i < 6; i++) bell(8 + Math.random() * 8 | 0, 0.045, i * 0.05); },
-  bloom() { [0, 2, 4, 5, 7, 9, 10, 12, 14].forEach((k, i) => bell(k, 0.13, i * 0.14, 2.4)); hiss('bandpass', 400, 3200, 2.2, 0.16, 0.7); tone('sine', 146.8, 147.2, 3.2, 0.22, 0.2); tone('sine', 220, 220.4, 3.0, 0.14, 0.5); },
-  lift() { for (let i = 0; i < 16; i++) bell(i, 0.09, i * 0.09, 1.2); hiss('bandpass', 500, 5200, 1.8, 0.3, 0.8); tone('sine', 150, 900, 1.8, 0.14); },
+  bloom() { [0, 2, 4, 5, 7, 9, 10, 12, 14].forEach((k, i) => bell(k, 0.13, i * 0.14, 2.4)); hiss('bandpass', 400, 3200, 2.2, 0.16, 0.7); [0, 2, 4].forEach((k, i) => bell(k + 5, 0.07, 1.5 + i * 0.05, 2.2)); },
+  lift() { for (let i = 0; i < 16; i++) bell(i, 0.09, i * 0.09, 1.2); hiss('bandpass', 700, 5200, 1.8, 0.22, 0.8); },
   step(e) { if (e.cave) { bell((Math.random() * 5 | 0) + (e.wet ? 6 : 1), e.wet ? 0.05 : 0.04, 0, 0.8); hiss('bandpass', e.wet ? 1500 : 700, e.wet ? 2500 : 420, 0.08, 0.10, 1); return; }  if (e.honey) { hiss('bandpass', rnd(900, 1300), 2100, 0.07, 0.12, 4, 0.04); tone('sine', 180, 320, 0.05, 0.05, 0.05); } if (e.wet) hiss('bandpass', 1400, 2300, 0.12, 0.16, 1); else if (e.sandy) { sift(2600, 1500, 0.12, 0.6); } else hiss('bandpass', rnd(700, 900), 480, 0.07, 0.13, 1); },
   suck() { hiss('bandpass', 500, 2600, 0.5, 0.5, 2); tone('sine', 170, 620, 0.5, 0.35); tone('sine', 620, 150, 0.16, 0.4, 0.5); },
   rumble() { for (let i = 0; i < 9; i++) { tone('triangle', rnd(90, 170) + i * 12, rnd(60, 90), 0.09, 0.32, i * 0.115); hiss('bandpass', rnd(700, 1500), 500, 0.05, 0.22, 3, i * 0.115); } hiss('lowpass', 160, 420, 1.1, 0.35, 1); },
@@ -88,13 +88,16 @@ const SOUNDS = {
 };
 export function play(e) { if (ac && ac.state === 'running' && !muted && SOUNDS[e.type]) SOUNDS[e.type](e); }
 
-let chirp = 3;
+let chirp = 3; const box = { drop: 1, play: 2.5 };
 export function hum(dt, s) {                    // the quiet sounds that go on all the time
   if (!ac || ac.state !== 'running') return; const below = !!s.below;
-  // down below: no wind and no birds, but a slow chord that breathes, and a bell now and then
+  // down below: no wind and no birds; drops, and now and then a few notes as from a music box. Nothing here is held: a tone that goes on
+  // (and slid from chord to chord, as it once did) sounds like a siren
   hall.gain.setTargetAtTime(below ? 0.55 : 0, ac.currentTime, 0.4); loops.wind.gain.setTargetAtTime(below ? 0 : 0.02, ac.currentTime, 0.3);
-  if (below && !pad) { const f = ac.createBiquadFilter(), g = ac.createGain(); f.type = 'lowpass'; f.frequency.value = 700; g.gain.value = 0; f.connect(g).connect(out); pad = { g, v: [0, 1, 2, 3].map(i => { const o = ac.createOscillator(); o.type = i % 2 ? 'triangle' : 'sine'; o.detune.value = (i - 1.5) * 5; o.connect(f); o.start(); return o; }), t: 0, n: 0, b: 2 }; }
-  if (pad) { pad.g.gain.setTargetAtTime(below ? 0.035 + 0.012 * Math.sin(ac.currentTime * 0.5) : 0, ac.currentTime, 1.2); if (below) { if ((pad.t -= dt) < 0) { pad.t = 7.5; const c = [[-5, -2, 0, 2], [-6, -3, -1, 2], [-4, -1, 1, 3], [-5, -3, 0, 4]][pad.n++ % 4]; pad.v.forEach((o, i) => o.frequency.setTargetAtTime(note(c[i]), ac.currentTime, 1.4)); } if ((pad.b -= dt) < 0) { pad.b = rnd(1.4, 4.2); bell(4 + Math.random() * 9 | 0, 0.03, 0, 2.2); if (Math.random() < 0.4) blip(rnd(900, 1500), 0.3, 0.03); } } }
+  if (below) {
+    if ((box.drop -= dt) < 0) { box.drop = rnd(1.6, 5); blip(rnd(800, 1500), 0, 0.045); if (Math.random() < 0.35) blip(rnd(1100, 1800), rnd(0.12, 0.3), 0.025); }
+    if ((box.play -= dt) < 0) { box.play = rnd(5, 9); let n = 6 + (Math.random() * 5 | 0), at = 0; for (let k = 3 + (Math.random() * 3 | 0); k > 0; k--) { bell(n, 0.034, at, 1.8); n = Math.max(5, Math.min(14, n + [-2, -1, 1, 1, 2, 3][Math.random() * 6 | 0])); at += [0.28, 0.42, 0.56][Math.random() * 3 | 0]; } }
+  }
   if (below) { loops.honey.gain.setTargetAtTime(0, ac.currentTime, 0.1); loops.sand.gain.setTargetAtTime(0.03, ac.currentTime, 0.4); loops.water.gain.setTargetAtTime(0.012, ac.currentTime, 0.4); return; }
   if (!ac || ac.state !== 'running') return; const p = s.p, t = ac.currentTime, set = (l, v) => l.gain.setTargetAtTime(v, t, 0.12), v = Math.hypot(p.vx, p.vz);
   const busy = 0.035 + Math.min(0.1, Math.abs(p.vy) * 0.12 + v * 0.08); set(loops.honey, p.kind === 'honey' ? busy : 0); set(loops.sand, p.kind && p.kind !== 'honey' ? busy * 3.2 : Math.min(0.12, s.coat.sandy * v * 0.05)); set(loops.water, p.water > 0.1 ? 0.03 + Math.min(0.12, v * 0.04 + (s.washing || 0) * 14) : 0.006);
