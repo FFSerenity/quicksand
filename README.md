@@ -30,6 +30,7 @@ Open the game with `?tune` at the end of the address for sliders, separate ones 
 - `npm install`, then `npm run dev` and open http://localhost:5195
 - `npm test` plays the game by script and checks the rules in both pools (sinking, the line on the body, getting out, dripping, colours, washing, mashing every button for 40 minutes)
 - `node --import ./test/painted.mjs test/play.mjs` does the same for the storybook look
+- `node test/alpine.mjs` checks the horizon around the meadow, the four waterfalls and the offline texture list
 - `npm run build` writes `game.js` and `painted.js`, which are what the page loads; commit them. GitHub Pages serves the `main` branch as it is.
 
 | File | What it does |
@@ -45,6 +46,7 @@ Open the game with `?tune` at the end of the address for sliders, separate ones 
 | `src/cave.js` | the glowing cave: its light, lake, lotus and everything that shines |
 | `src/murals.js` | the nine drawings on the cave wall |
 | `src/painted.js` | the storybook look, on top of `look.js` |
+| `src/alpine.js` | layered mountain, hill and village panorama, textured cliffs and waterfall geometry |
 | `src/steamhouse.js` | the steam house: its moving parts, smoke, lights, hatch and aiming |
 | `tools/build-steamhouse.mjs` | makes `assets/steamhouse.glb` from the downloaded model |
 | `src/audio.js` | every sound, made from noise and tones |
