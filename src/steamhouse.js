@@ -32,6 +32,17 @@ export class SteamHouse {
     const mat = flagged => extend(new THREE.MeshStandardMaterial(base), { key: flagged ? 'steam' : 'vane', uniforms: { uGlow: this.glow }, vPars: flagged ? 'attribute float aFlag; uniform float uTime;' : '', vMain: flagged ? `transformed += vec3(.6, 0., .8) * sin(uTime * 5. - aFlag * 38.) * aFlag * .16 / ${unit.x.toFixed(6)}; transformed.y += sin(uTime * 3.7 - aFlag * 25.) * aFlag * .05 / ${unit.y.toFixed(6)};` : '',
       fPars: 'uniform float uGlow;', color, end: `outgoingLight += diffuseColor.rgb * vec3(.10, .11, .14) + ${glsl('#ffd98a')} * lamp * (.42 + .10 * sin(uTime * 2.3 + raw.g * 40.)) * uGlow;` });
     hm.material = mat(true); vm.material = mat(false); for (const m of [hm, vm]) { m.castShadow = m.receiveShadow = true; }
+    // A position-only reduction of the hull. Keep the moving parts' own
+    // shadows, and keep the original hull casting until the proxy is ready.
+    new GLTFLoader().load('assets/house-shadow.glb', shadow => {
+      const proxy = shadow.scene.getObjectByName('HouseShadow');
+      if (!proxy?.isMesh) return;
+      this.look.sun.shadow.camera.layers.enable(1);
+      proxy.layers.set(1);
+      proxy.castShadow = true;
+      g.add(shadow.scene);
+      hm.castShadow = false;
+    }, undefined, e => console.warn('Using full house shadow', e));
     g.visible = true; this.t0 = this.sim.time;
   }
 
@@ -52,7 +63,7 @@ export class SteamHouse {
   // Cotton-wool smoke: round puffs that swell, drift off with the wind and shrink away
   smoke() {
     const N = this.puffN = 60, mat = extend(new THREE.MeshLambertMaterial({ color: '#ffffff' }), { key: 'puff', vPars: 'varying vec3 vP;', vMain: 'vP = position;', fPars: 'varying vec3 vP;', color: 'diffuseColor.rgb *= mix(vec3(.62, .70, .84), vec3(.96, .95, .93), smoothstep(-.9, .7, vP.y + vP.x * -.4));', end: 'outgoingLight = outgoingLight * .62 + diffuseColor.rgb * .26;' });
-    const geo = new THREE.IcosahedronGeometry(1, 2), p = geo.attributes.position; for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i), k = 1 + 0.09 * Math.sin(x * 5 + y * 3) + 0.08 * Math.sin(z * 6 - y * 4 + 1); p.setXYZ(i, x * k, y * k, z * k); } this.puffs = new THREE.InstancedMesh(this.look.weld(geo), mat, N); this.puffs.frustumCulled = false; this.scene.add(this.puffs); this.pf = Array.from({ length: N }, () => ({ life: 0 })); this.pi = 0; this.due = HOUSE.chimneys.map((_, i) => i * 0.4); this.mouths = HOUSE.chimneys.map(([x, y, z, r]) => ({ ...HOUSE.at(x, y, z), r: r * HOUSE.s }));
+    const geo = new THREE.IcosahedronGeometry(1, 2), p = geo.attributes.position; for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i), k = 1 + 0.09 * Math.sin(x * 5 + y * 3) + 0.08 * Math.sin(z * 6 - y * 4 + 1); p.setXYZ(i, x * k, y * k, z * k); } this.puffs = new THREE.InstancedMesh(this.look.weld(geo), mat, N); this.puffs.frustumCulled = false; this.puffs.count = 0; this.scene.add(this.puffs); this.pf = Array.from({ length: N }, () => ({ life: 0 })); this.pi = 0; this.due = HOUSE.chimneys.map((_, i) => i * 0.4); this.mouths = HOUSE.chimneys.map(([x, y, z, r]) => ({ ...HOUSE.at(x, y, z), r: r * HOUSE.s }));
   }
   puff(x, y, z, vx, vy, vz, r, life, grow = 1.5) { this.pi = (this.pi + 1) % this.puffN; Object.assign(this.pf[this.pi], { x, y, z, vx, vy, vz, r, life, max: life, grow, a: Math.random() * 6 }); }
 
@@ -90,7 +101,16 @@ export class SteamHouse {
     // smoke
     if (g.visible) this.mouths.forEach((m, i) => { if (c && (i === 0 || c.phase === 'aim')) return;      // nothing in the way while she looks round
       if ((this.due[i] -= dt * (1 + 2.5 * this.fast)) < 0) { this.due[i] = [1.7, 1.3, 1.1, 1.0][i] * (0.7 + Math.random() * 0.6); this.puff(m.x, m.y - 0.05, m.z, 0.15, 0.95 + Math.random() * 0.35, -0.05, m.r * (0.42 + Math.random() * 0.2), 3.6 + Math.random() * 1.6, 1.6); } });
-    this.pf.forEach((p, i) => { if (p.life <= 0) { this.puffs.setMatrixAt(i, M.makeScale(0, 0, 0)); return; } p.life -= dt; const q = 1 - Math.max(0, p.life) / p.max, f = Math.exp(-1.1 * dt); p.vx = p.vx * f + 0.42 * dt; p.vz = p.vz * f - 0.10 * dt; p.vy = p.vy * f + 0.42 * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt; const k = p.r * (0.45 + p.grow * Math.sqrt(q)) * Math.min(1, q * 9) * Math.min(1, (1 - q) * 2.6); M.makeRotationY(p.a + t * 0.2).scale(new THREE.Vector3(k, k * 0.92, k)).setPosition(p.x, p.y, p.z); this.puffs.setMatrixAt(i, M); }); this.puffs.instanceMatrix.needsUpdate = true;
+    let active = 0;
+    this.pf.forEach(p => {
+      if (p.life <= 0) return;
+      p.life -= dt;
+      if (p.life <= 0) return;
+      const q = 1 - Math.max(0, p.life) / p.max, f = Math.exp(-1.1 * dt); p.vx = p.vx * f + 0.42 * dt; p.vz = p.vz * f - 0.10 * dt; p.vy = p.vy * f + 0.42 * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt; const k = p.r * (0.45 + p.grow * Math.sqrt(q)) * Math.min(1, q * 9) * Math.min(1, (1 - q) * 2.6); M.makeRotationY(p.a + t * 0.2).scale(new THREE.Vector3(k, k * 0.92, k)).setPosition(p.x, p.y, p.z);
+      this.puffs.setMatrixAt(active++, M);
+    });
+    this.puffs.count = active;
+    if (active) this.puffs.instanceMatrix.needsUpdate = true;
     // the arrow, the dots, the ring
     this.arrow.visible = !c && g.visible; this.arrow.position.y = 1.75 + Math.abs(Math.sin(t * 2.6)) * 0.32; this.arrow.rotation.y = t * 1.3;
     const on = !!c && c.phase === 'aim' && c.t > 0.3; this.dots.visible = this.ring.visible = on; if (c && c.phase === 'fly') this.ring.visible = true;
