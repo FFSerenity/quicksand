@@ -119,6 +119,7 @@ export class Look {
     }
     for (let j = 0; j < N; j++) for (let i = 0; i < X; i++) { const a = j * (X + 1) + i, b = a + X + 1; idx.push(a, b, a + 1, b, b + 1, a + 1); }
     const g = new THREE.BufferGeometry(); for (const [n, a, k] of [['position', pos, 3], ['aHoney', honey, 1], ['aSand', sand, 1], ['aPool', pool, 1]]) g.setAttribute(n, new THREE.Float32BufferAttribute(a, k)); g.setIndex(idx); g.computeVertexNormals();
+    this.finishGround?.(g, X + 1);
     const mat = this.groundMat = extend(new THREE.MeshStandardMaterial({ roughness: 0.95 }), { key: 'ground',
       vPars: 'attribute float aHoney; attribute float aSand; attribute float aPool; varying vec3 vIn; varying vec3 vW;' + this.groundMore[0], vMain: 'vIn = vec3(aHoney, aSand, aPool); vW = (modelMatrix * vec4(position, 1.)).xyz;' + this.groundMore[1],
       fPars: this.groundMore[2] + 'varying vec3 vIn; varying vec3 vW; float gSand; float gWax; float gSyrup; float gHex;' + SANDY + HGLSL + `
@@ -137,6 +138,7 @@ export class Look {
         if (vIn.z > -.15) { float dep = clamp(-(vW.y + ${f2(-POOL.y)}) / 2.2, 0., 1.); vec2 q = vW.xz * .16;
           float ca = texture2D(uNoise, q + uTime * vec2(.011, .006)).r - texture2D(uNoise, q * 1.17 - uTime * vec2(.008, .012) + .4).r; ca = pow(1. - clamp(abs(ca) * 5.5, 0., 1.), 4.);
           c = mix(c, c * vec3(.62, .93, .98), smoothstep(0., .5, dep)) + ca * .4 * smoothstep(.02, .2, dep) * vec3(.8, 1., .95); }
+        ${this.bankPaint || ''}
         diffuseColor.rgb = c;`,
       rough: 'roughnessFactor = mix(roughnessFactor, .12, gSyrup);',
       bump: 'normal = bumpIt(normal, -vViewPosition, (gG.r * .0035 * gSand + smoothstep(.02, .12, gHex) * -.018 * gWax * (1. - gSyrup)) * smoothstep(16., 4., length(vViewPosition)));',
@@ -253,6 +255,7 @@ export class Look {
         vec4 n1 = texture2D(uNoise, vW.xz * .23 + uTime * vec2(.012, .007)), n2 = texture2D(uNoise, vW.xz * .31 - uTime * vec2(.009, .013));
         float murk = smoothstep(.02, .75, gMurk * (.75 + .6 * n1.r)); vec3 clear = mix(${glsl('#7fdcd6')}, ${glsl('#2aa6b8')}, smoothstep(0., 2.6, vIn));
         gFoam = smoothstep(.55, .8, n2.g + .55 * smoothstep(.38, .04, vIn) - .12) * smoothstep(.5, .1, vIn);
+        ${this.shallows || ''}
         float facing = clamp(dot(normalize(vNormal), normalize(vViewPosition)), 0., 1.);
         diffuseColor.rgb = mix(mix(clear, stain, murk), vec3(1.), gFoam * .8);
         diffuseColor.a = clamp(mix(.3 + .22 * smoothstep(0., 2.5, vIn), .86, murk) + .5 * pow(1. - facing, 3.) + gFoam * .5, 0., 1.);`,

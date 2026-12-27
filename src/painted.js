@@ -37,7 +37,18 @@ vec3 mine(mat4 m, vec3 v) { mat3 r = mat3(m); return transpose(r) * v / dot(r[0]
 export class Painted extends Look {
   get lawn() { return `vec4 nA = texture2D(uNoise, vW.xz * .11), nB = texture2D(uNoise, vW.xz * .9), nC = texture2D(uNoise, vW.xz * .43 + .3);
         vec3 grass = mix(${glsl('#4c8a34')}, ${glsl('#7fb044')}, smoothstep(.3, .7, nA.r)); grass = mix(grass, ${glsl('#a5b84e')}, smoothstep(.55, .75, nA.a) * .5); grass *= .82 + .36 * nB.g;
-        float way = smoothstep(.25, .75, vWay + (nB.r - .5) * .5); grass = mix(grass, mix(${glsl('#b98d5c')}, ${glsl('#dcb987')}, nB.g) * (.85 + .3 * nC.r), way);`; }
+        float way = smoothstep(.12, .84, vTrail.x + (nB.r - .5) * .64);
+        float worn = smoothstep(.34, 1., way + .34 * (nC.r - .5));
+        vec3 trail = mix(${glsl('#a67a4a')}, ${glsl('#edc893')}, worn * .76 + nA.g * .21);
+        grass = mix(grass, trail * (.72 + .38 * nB.g + .17 * nC.b), way);`; }
+  // Reuse the existing grain and noise samples. A dry raised lip gives way to damp sand.
+  get bankPaint() { return `
+        float shore = vIn.y + (nB.r - .5) * .27;
+        float lip = smoothstep(-.85, -.42, shore) * (1. - smoothstep(-.42, -.18, shore));
+        float damp = smoothstep(-.39, .02, shore);
+        c *= 1. + (lip * vec3(.13,.10,.065) - damp * vec3(.14,.25,.33)) * gSand;
+        c *= 1. + way * (1. - max(gWax, gSand)) * (.17 * (gG.r - .5) + .26 * smoothstep(.87,.99,gG2.g));
+        c *= 1. - vTrail.y * vec3(.42,.39,.34);`; }
   height(x, z) { return edge(x, z) > 0.4 ? groundHeight(x, z) : 0; }
 
   constructor(canvas, sim) { super(canvas, sim); this.steam = new SteamHouse(this); this.cave = new Cave(this); this.flowers = new Flowers(this.scene, sim.garden, WIND, this.uWho); }
@@ -51,14 +62,32 @@ export class Painted extends Look {
   happened(e) { if (e.type === 'seed' || e.type === 'sprout' || e.type === 'drink') return this.planted(e); if (e.type === 'arrive') this.cave.happened(e); super.happened(e); if (e.type !== 'arrive') this.cave.happened(e); this.steam.happened(e); }
 
   // ---- the sky ----
+  // Two broken ribbons follow the actual waterline. Reuse the drifting noise
+  // already sampled by the pool and leave the player's wash colour legible.
+  get shallows() { return `
+        float tide = vIn + .32 * (n1.b - .5) + .14 * (n2.r - .5);
+        float shoal = smoothstep(.36, 1.85, tide);
+        clear = mix(${glsl('#92ebd2')}, ${glsl('#29bcb9')}, shoal);
+        clear = mix(clear, ${glsl('#217faf')}, smoothstep(1.55, 3.6, tide));
+        float lace = 1. - smoothstep(.018,.095,abs(tide - .52));
+        float ripple = 1. - smoothstep(.008,.052,abs(tide - .78));
+        float glints = smoothstep(.66,.82,n1.g + (n2.b - .5) * .52);
+        gFoam = max(gFoam, (lace * .83 + ripple * .44) * smoothstep(.26,.62,n2.g));
+        gFoam = max(gFoam, glints * .48) * (1. - murk);`; }
+
   sky() {
     const W = 2048, H = 640, cv = document.createElement('canvas'); cv.width = W; cv.height = H; const c = cv.getContext('2d'), r = seeded(12);
-    const g = c.createLinearGradient(0, 0, 0, H); [[0, '#2f7fd0'], [0.38, '#5aa8e2'], [0.7, '#a5d5ee'], [0.88, '#dcEEF0'], [1, HAZE]].forEach(([a, k]) => g.addColorStop(a, k)); c.fillStyle = g; c.fillRect(0, 0, W, H);
+    const g = c.createLinearGradient(0, 0, 0, H); [[0, '#2f7fd0'], [0.38, '#509edf'], [0.7, '#95d2ef'], [0.88, '#dcEEF0'], [1, HAZE]].forEach(([a, k]) => g.addColorStop(a, k)); c.fillStyle = g; c.fillRect(0, 0, W, H);
     const puff = (x, y, q, col, a, squash = 0.86) => { for (const o of [0, -W, W]) if (x + o > -q && x + o < W + q) { c.save(); c.translate(x + o, y); c.scale(1, squash); const k = c.createRadialGradient(0, 0, 0, 0, 0, q); k.addColorStop(0, `rgba(${col},${a})`); k.addColorStop(0.62, `rgba(${col},${a * 0.92})`); k.addColorStop(0.86, `rgba(${col},${a * 0.32})`); k.addColorStop(1, `rgba(${col},0)`); c.fillStyle = k; c.beginPath(); c.arc(0, 0, q, 0, 7); c.fill(); c.restore(); } };
     for (let i = 0; i < 46; i++) { const x = r() * W, y = H * (0.12 + r() * 0.5), l = 60 + r() * 220; for (let k = 0; k < 9; k++) puff(x + (k / 8 - 0.5) * l, y + (r() - 0.5) * 10, 14 + r() * 26, '255,255,255', 0.10, 0.28); }      // thin high streaks
     const cloud = (cx, cy, w, tall) => {
       const n = 16 + w / 9 | 0, b = []; for (let i = 0; i < n; i++) { const t = r() * 2 - 1, top = (1 - t * t) * w * tall * (0.55 + 0.6 * r()); b.push([cx + t * w * 0.5, cy - r() * top, w * (0.055 + 0.085 * r() * (1 - Math.abs(t) * 0.55))]); }
-      b.sort((p, q) => q[1] - p[1]); for (const [x, y, q] of b) puff(x, y + q * 0.06, q * 1.05, '196,215,239', 0.8); for (const [x, y, q] of b) puff(x - q * 0.06, y - q * 0.12, q * 1.0, '221,232,246', 0.92); for (const [x, y, q] of b) puff(x - q * 0.16, y - q * 0.30, q * 0.80, '255,253,247', 0.96);
+      b.sort((p, q) => q[1] - p[1]); for (const [x, y, q] of b) puff(x, y + q * 0.06, q * 1.05, '165,193,226', 0.84); for (const [x, y, q] of b) puff(x - q * 0.06, y - q * 0.12, q * 1.0, '215,226,245', 0.9); for (const [x, y, q] of b) puff(x - q * 0.16, y - q * 0.30, q * 0.80, '255,249,236', 0.96);
+      // Sunlit brush marks along the tops, painted once into the existing sky.
+      for (const [x, y, q] of b) if (y < cy - .10 * w) {
+        puff(x - q * .29, y - q * .71, q * .51, '255,254,244', .83, .60);
+        puff(x - q * .57, y - q * .52, q * .30, '255,240,211', .55, .74);
+      }
       for (let i = 0; i < 7; i++) puff(cx + (i / 6 - 0.5) * w * 1.15, cy + w * 0.05, w * 0.13, '205,228,238', 0.5, 0.35);                       // the foot melts into the haze
     };
     for (let i = 0; i < 15; i++) cloud((i + r() * 0.7) / 15 * W, H * (0.70 + r() * 0.13), 110 + r() * 150, 0.30); for (let i = 0; i < 9; i++) cloud((i + 0.2 + r() * 0.6) / 9 * W, H * (0.50 + r() * 0.22), 190 + r() * 240, 0.36);
@@ -76,11 +105,72 @@ export class Painted extends Look {
     const s = this.sun.shadow, c = s.camera; c.right = 26.2; c.top = 21.5; s.mapSize.set(2432, 2176); }      // the shadows reach over the flower field too, as sharp as before
 
   // ---- the land ----
-  ground() {
-    this.fineness = 212; super.ground(); const g = this.groundMesh.geometry, p = g.attributes.position, way = new Float32Array(p.count); for (let i = 0; i < p.count; i++) way[i] = path(p.getX(i), p.getZ(i)); g.setAttribute('aWay', new THREE.BufferAttribute(way, 1));
-    const m = g.index.array, keep = []; for (let i = 0; i < m.length; i += 3) if (edge(p.getX(m[i]), p.getZ(m[i])) < 2.6) keep.push(m[i], m[i + 1], m[i + 2]); g.setIndex(keep);
+  ground() { this.fineness = 212; super.ground(); }
+  get groundMore() { return ['attribute vec2 aTrail; varying vec2 vTrail;', 'vTrail = aTrail;', 'varying vec2 vTrail;']; }
+
+  finishGround(g, stride) {
+    const { position: p, aHoney, aSand, aPool } = g.attributes;
+    const trail = new Uint8Array(p.count * 2), outside = new Float32Array(p.count);
+    const feet = [...TREES.map(t => [t.x, t.z, .83 * t.s]),
+      ...ROCKS.flatMap(r => [[r.x, r.z, r.r * 2], [r.x + 1.15 * r.r, r.z + .5 * r.r, r.r]]),
+      ...COMBS.map(h => [h.x, h.z, h.s * .9])];
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i), z = p.getZ(i);
+      outside[i] = edge(x, z);
+      trail[2 * i] = Math.round(255 * path(x, z));
+      let shade = 0;
+      for (const [cx, cz, r] of feet) {
+        const d2 = (x - cx) ** 2 + (z - cz) ** 2;
+        if (d2 < r * r) shade = Math.max(shade, step(1, .08, d2 / (r * r)));
+      }
+      trail[2 * i + 1] = Math.round(255 * shade);
+    }
+    g.setAttribute('aTrail', new THREE.Uint8BufferAttribute(trail, 2, true));
+
+    // Only collapse level tiles. Keep every seam vertex next to a detailed tile,
+    // including the irregularly spaced columns where the planting field starts.
+    const n = 4, rows = p.count / stride, coarse = new Uint8Array(p.count);
+    for (let z = 0; z + n < rows; z += n) for (let x = 0; x + n < stride; x += n) {
+      const a = z * stride + x;
+      let flat = true;
+      for (let j = 0; j <= n && flat; j++) for (let i = 0; i <= n; i++) {
+        const v = a + j * stride + i;
+        if (p.getY(v) !== p.getY(a) || trail[2*v] || trail[2*v+1] ||
+            Math.abs(aHoney.getX(v)) < 1.45 || Math.abs(aSand.getX(v)) < 1.85 ||
+            Math.abs(aPool.getX(v)) < 1.1) { flat = false; break; }
+      }
+      coarse[a] = +flat;
+    }
+    const idx = [];
+    for (let z = 0; z < rows - 1; z += n) for (let x = 0; x < stride - 1; x += n) {
+      const a = z * stride + x;
+      if (!coarse[a]) {
+        for (let j = 0; j < n && z+j < rows-1; j++) for (let i = 0; i < n && x+i < stride-1; i++) {
+          const v = a + j * stride + i, w = v + stride;
+          if (outside[v] < 2.6) idx.push(v,w,v+1);
+          if (outside[w] < 2.6) idx.push(w,w+1,v+1);
+        }
+        continue;
+      }
+      const b = a + n * stride, mid = a + n/2 * (stride + 1);
+      const side = (start, delta, neighbour) => {
+        const step = coarse[neighbour] ? n : 1;
+        for (let k = 0; k < n; k += step) idx.push(mid, start + k*delta, start + (k+step)*delta);
+      };
+      side(a, stride, a-n); side(b, 1, b); side(b+n, -stride, a+n); side(a+n, -1, a-n*stride);
+    }
+    // Discard unused vertices before any buffers reach the GPU.
+    const map = new Int32Array(p.count).fill(-1);
+    let count = 0;
+    for (const v of idx) if (map[v] < 0) map[v] = count++;
+    for (const [name, attr] of Object.entries(g.attributes)) {
+      const k = attr.itemSize, data = new attr.array.constructor(count * k);
+      for (let v = 0; v < p.count; v++) if (map[v] >= 0)
+        for (let j = 0; j < k; j++) data[map[v]*k+j] = attr.array[v*k+j];
+      g.setAttribute(name, new THREE.BufferAttribute(data, k, attr.normalized));
+    }
+    g.setIndex(idx.map(v => map[v]));
   }
-  get groundMore() { return ['attribute float aWay; varying float vWay;', 'vWay = aWay;', 'varying float vWay;']; }
 
   hills() {
     const A = 240, R = 46, pos = [], idx = [], rim = Array.from({ length: A + 1 }, (_, i) => { const a = i / A * Math.PI * 2; let d = 45; while (edge(MIDDLE.x + Math.sin(a) * d, MIDDLE.z + Math.cos(a) * d) > 0) d -= 0.05; return d + 2; });      // rim: where the land she walks on ends, in every direction
@@ -106,7 +196,23 @@ export class Painted extends Look {
     // balloons: gores in two colours, a skirt, a basket
     this.balloons = [[-19, 15, -46, '#e9604f', '#fff0d8', 1], [25, 20, -58, '#f3b13e', '#fff3dc', 1.1], [4, 27, -84, '#5fa8b8', '#fdf0da', 1.2], [-38, 23, 22, '#e988a4', '#fff0e4', 1.1]].map(([x, y, z, a, b, k], n) => {
       const pts = [[0.3, -2.6], [0.55, -2.3], [1.25, -1.35], [1.9, -0.2], [2.12, 0.7], [1.95, 1.6], [1.35, 2.4], [0.6, 2.85], [0.01, 2.95]].map(q => new THREE.Vector2(...q)), g = new THREE.LatheGeometry(new THREE.SplineCurve(pts).getPoints(22), 32).toNonIndexed(), p = g.attributes.position, col = [];
-      for (let i = 0; i < p.count; i += 3) { const u = (g.attributes.uv.getX(i) + g.attributes.uv.getX(i + 1) + g.attributes.uv.getX(i + 2)) / 3, h = (p.getY(i) + p.getY(i + 1) + p.getY(i + 2)) / 3, c = C(h > 0.45 && h < 0.95 ? '#c9903a' : Math.floor(u * 16) % 2 ? a : b); for (let q = 0; q < 3; q++) col.push(c.r, c.g, c.b); }
+      // Alternating fabric panels with recessed seams, a gold sash and a
+      // scalloped hem. All detail lives in the original balloon vertices.
+      const uv = g.attributes.uv;
+      for (let i = 0; i < p.count; i += 3) {
+        const u = (uv.getX(i) + uv.getX(i+1) + uv.getX(i+2)) / 3;
+        const h = (p.getY(i) + p.getY(i+1) + p.getY(i+2)) / 3;
+        const sash = h > .43 && h < .98;
+        const panel = C(sash || h > 2.74 || h < -2.17 ? '#dfa343' : Math.floor(u * 16) % 2 ? a : b);
+        for (let q = i; q < i+3; q++) {
+          const seam = Math.round(uv.getX(q) * 32) % 2 === 0;
+          const y = p.getY(q), k = seam ? .978 : 1;
+          p.setXYZ(q, p.getX(q)*k, y + (seam ? .13 : -.13) * step(-1.2,.1,y) * step(2,1,y), p.getZ(q)*k);
+          const c = panel.clone().multiplyScalar((seam ? .73 : 1.08) * (.66 + .36 * step(-2,1.4,y)));
+          if (sash && !seam) c.lerp(C('#fff2ac'), .63);
+          col.push(c.r, c.g, c.b);
+        }
+      }
       g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); const o = new THREE.Group(); o.add(new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true }))); const bk = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.34, 0.6, 10), new THREE.MeshLambertMaterial({ color: '#8d5f38' })); bk.position.y = -3.9; o.add(bk);
       const rope = new THREE.BufferGeometry(), v = []; for (let q = 0; q < 6; q++) { const t = q / 6 * 6.283; v.push(Math.cos(t) * 0.42, -2.5, Math.sin(t) * 0.42, Math.cos(t) * 0.38, -3.6, Math.sin(t) * 0.38); } rope.setAttribute('position', new THREE.Float32BufferAttribute(v, 3)); o.add(new THREE.LineSegments(rope, new THREE.LineBasicMaterial({ color: '#6d4a30' }))); o.position.set(x, y, z); o.scale.setScalar(k); o.userData = { y, x, n }; this.scene.add(o); return o; });
     // woods: round clumps, darker below
@@ -258,9 +364,47 @@ export class Painted extends Look {
     for (let i = 0; i < 46; i++) { const a = i / 46 * 6.283 + q() * 0.08, rr = RAINBOW.r + 0.52 + q() * 0.5, x = RAINBOW.x + Math.cos(a) * rr, z = RAINBOW.z + Math.sin(a) * rr, k = RAINBOW.inside(x, z); if (k < -0.25 && k > -1.3) rock(x, z, 0.10 + q() * 0.09, i + 3, 0.7, C(HUES[RAINBOW.layers[i % 5]]).lerp(C('#ffffff'), 0.18)); }
     { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(all.pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(all.nor, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(all.col, 3)); const m = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true })); m.castShadow = m.receiveShadow = true; this.scene.add(m); }
     // straw beehives on stools
-    const pts = []; for (let i = 0; i <= 44; i++) { const t = i / 44, w = Math.sqrt(Math.max(0, 1 - Math.max(0, t * 1.02 - 0.02) ** 2.6)); pts.push(new THREE.Vector2(Math.max(0.001, (0.5 * w) * (1 + 0.055 * Math.abs(Math.sin(t * 22)))), t * 0.86)); } const hive = new THREE.LatheGeometry(pts, 36), straw = extend(new THREE.MeshLambertMaterial({ color: '#e2ac4c' }), { key: 'straw', vPars: 'varying vec3 vP;', vMain: 'vP = position;', fPars: 'varying vec3 vP;', color: 'float turn = atan(vP.x, vP.z); diffuseColor.rgb *= (.70 + .55 * texture2D(uNoise, vec2(turn * 1.6 + vP.y * 3., vP.y * 1.2)).g) * (.72 + .36 * abs(sin(vP.y / .86 * 22.)));' });
-    const wood = new THREE.MeshLambertMaterial({ color: '#94683f' }), dark = new THREE.MeshBasicMaterial({ color: '#3a2412' });
-    for (const [i, c] of COMBS.entries()) { const s = c.s * (i ? 0.95 : 1.25), o = new THREE.Group(), h = new THREE.Mesh(hive, straw), top = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.56, 0.07, 20), wood), hole = new THREE.Mesh(new THREE.CircleGeometry(0.095, 16), dark); h.position.y = 0.42; top.position.y = 0.39; hole.position.set(0, 0.62, 0.522); o.add(h, top, hole); for (let k = 0; k < 4; k++) { const l = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.055, 0.4, 7), wood); l.position.set(Math.cos(k * 1.571 + 0.78) * 0.4, 0.19, Math.sin(k * 1.571 + 0.78) * 0.4); o.add(l); } o.traverse(m => { m.castShadow = m.receiveShadow = true; }); o.position.set(c.x, 0, c.z); o.rotation.y = 0.9 + i * 0.35; o.scale.setScalar(s); this.scene.add(o); }
+    const pts = [];
+    for (let i = 0; i <= 28; i++) {
+      const t = i / 28, w = Math.sqrt(Math.max(0, 1 - Math.max(0, t * 1.02 - .02) ** 2.6));
+      pts.push(new THREE.Vector2(Math.max(.001, .5 * w * (1 + .055 * Math.abs(Math.sin(t * Math.PI * 7)))), t * .86));
+    }
+    const straw = extend(new THREE.MeshLambertMaterial(), {
+      key: 'straw', vPars: 'varying vec3 vP;', vMain: 'vP = position;', fPars: 'varying vec3 vP;',
+      color: `
+        float u = atan(vP.x, vP.z) * .15915494;
+        float row = vP.y * (7. / .86);
+        float straw = texture2D(uNoise, vec2(u * 10., row * .16)).g;
+        float ridge = abs(fract(row + .055 * (straw - .5)) - .5);
+        float stitch = abs(fract(u * 12. + .024 * sin(row * 6.28)) - .5);
+        vec3 coil = mix(${glsl('#ad601e')}, ${glsl('#ffca57')}, 1. - smoothstep(.21,.51,ridge));
+        coil *= .78 + .41 * straw;
+        coil = mix(coil, ${glsl('#784522')}, smoothstep(.407,.46,stitch));
+        coil = mix(coil, ${glsl('#edb965')}, smoothstep(.446,.49,stitch));
+        float lip = length(vP.xy - vec2(0.,.20));
+        if (vP.z > .4) coil = mix(${glsl('#814319')}, coil, smoothstep(.106,.142,lip));
+        diffuseColor.rgb = coil * (.73 + .29 * smoothstep(0.,.45,vP.y));`
+    });
+    const wood = new THREE.MeshLambertMaterial({ color: '#99582f' });
+    const batch = (geo, mat, count = 1) => {
+      const m = new THREE.InstancedMesh(geo, mat, COMBS.length * count);
+      m.castShadow = m.receiveShadow = true;
+      this.scene.add(m);
+      return m;
+    };
+    const baskets = batch(new THREE.LatheGeometry(pts, 28), straw);
+    const tops = batch(new THREE.CylinderGeometry(.56,.56,.07,20), wood);
+    const legs = batch(new THREE.CylinderGeometry(.045,.055,.4,7), wood, 4);
+    const doors = batch(new THREE.CircleGeometry(.095,16), new THREE.MeshBasicMaterial({ color: '#3a2412' }));
+    for (const [i, c] of COMBS.entries()) {
+      const s = c.s * (i ? .95 : 1.25);
+      const base = new THREE.Matrix4().makeRotationY(.9 + i * .35).scale(new THREE.Vector3(s,s,s)).setPosition(c.x,0,c.z);
+      const at = (x,y,z) => base.clone().multiply(new THREE.Matrix4().makeTranslation(x,y,z));
+      baskets.setMatrixAt(i, at(0,.42,0));
+      tops.setMatrixAt(i, at(0,.39,0));
+      doors.setMatrixAt(i, at(0,.62,.532));
+      for (let k = 0; k < 4; k++) legs.setMatrixAt(i*4+k, at(Math.cos(k*1.571+.78)*.4,.19,Math.sin(k*1.571+.78)*.4));
+    }
   }
   weld(g) { const p = g.attributes.position, seen = new Map(), pos = [], idx = []; for (let i = 0; i < p.count; i++) { const k = [p.getX(i), p.getY(i), p.getZ(i)].map(v => Math.round(v * 1e4)).join(); if (!seen.has(k)) { seen.set(k, pos.length / 3); pos.push(p.getX(i), p.getY(i), p.getZ(i)); } idx.push(seen.get(k)); } const o = new THREE.BufferGeometry(); o.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); o.setIndex(idx); o.computeVertexNormals(); return o; }
 
