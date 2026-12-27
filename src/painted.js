@@ -37,7 +37,18 @@ vec3 mine(mat4 m, vec3 v) { mat3 r = mat3(m); return transpose(r) * v / dot(r[0]
 export class Painted extends Look {
   get lawn() { return `vec4 nA = texture2D(uNoise, vW.xz * .11), nB = texture2D(uNoise, vW.xz * .9), nC = texture2D(uNoise, vW.xz * .43 + .3);
         vec3 grass = mix(${glsl('#4c8a34')}, ${glsl('#7fb044')}, smoothstep(.3, .7, nA.r)); grass = mix(grass, ${glsl('#a5b84e')}, smoothstep(.55, .75, nA.a) * .5); grass *= .82 + .36 * nB.g;
-        float way = smoothstep(.25, .75, vWay + (nB.r - .5) * .5); grass = mix(grass, mix(${glsl('#b98d5c')}, ${glsl('#dcb987')}, nB.g) * (.85 + .3 * nC.r), way);`; }
+        float way = smoothstep(.12, .84, vTrail.x + (nB.r - .5) * .64);
+        float worn = smoothstep(.34, 1., way + .34 * (nC.r - .5));
+        vec3 trail = mix(${glsl('#a67a4a')}, ${glsl('#edc893')}, worn * .76 + nA.g * .21);
+        grass = mix(grass, trail * (.72 + .38 * nB.g + .17 * nC.b), way);`; }
+  // Reuse the existing grain and noise samples. A dry raised lip gives way to damp sand.
+  get bankPaint() { return `
+        float shore = vIn.y + (nB.r - .5) * .27;
+        float lip = smoothstep(-.85, -.42, shore) * (1. - smoothstep(-.42, -.18, shore));
+        float damp = smoothstep(-.39, .02, shore);
+        c *= 1. + (lip * vec3(.13,.10,.065) - damp * vec3(.14,.25,.33)) * gSand;
+        c *= 1. + way * (1. - max(gWax, gSand)) * (.17 * (gG.r - .5) + .26 * smoothstep(.87,.99,gG2.g));
+        c *= 1. - vTrail.y * vec3(.42,.39,.34);`; }
   height(x, z) { return edge(x, z) > 0.4 ? groundHeight(x, z) : 0; }
 
   constructor(canvas, sim) { super(canvas, sim); this.steam = new SteamHouse(this); this.cave = new Cave(this); this.flowers = new Flowers(this.scene, sim.garden, WIND, this.uWho); }
@@ -76,11 +87,72 @@ export class Painted extends Look {
     const s = this.sun.shadow, c = s.camera; c.right = 26.2; c.top = 21.5; s.mapSize.set(2432, 2176); }      // the shadows reach over the flower field too, as sharp as before
 
   // ---- the land ----
-  ground() {
-    this.fineness = 212; super.ground(); const g = this.groundMesh.geometry, p = g.attributes.position, way = new Float32Array(p.count); for (let i = 0; i < p.count; i++) way[i] = path(p.getX(i), p.getZ(i)); g.setAttribute('aWay', new THREE.BufferAttribute(way, 1));
-    const m = g.index.array, keep = []; for (let i = 0; i < m.length; i += 3) if (edge(p.getX(m[i]), p.getZ(m[i])) < 2.6) keep.push(m[i], m[i + 1], m[i + 2]); g.setIndex(keep);
+  ground() { this.fineness = 212; super.ground(); }
+  get groundMore() { return ['attribute vec2 aTrail; varying vec2 vTrail;', 'vTrail = aTrail;', 'varying vec2 vTrail;']; }
+
+  finishGround(g, stride) {
+    const { position: p, aHoney, aSand, aPool } = g.attributes;
+    const trail = new Uint8Array(p.count * 2), outside = new Float32Array(p.count);
+    const feet = [...TREES.map(t => [t.x, t.z, .83 * t.s]),
+      ...ROCKS.flatMap(r => [[r.x, r.z, r.r * 2], [r.x + 1.15 * r.r, r.z + .5 * r.r, r.r]]),
+      ...COMBS.map(h => [h.x, h.z, h.s * .9])];
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i), z = p.getZ(i);
+      outside[i] = edge(x, z);
+      trail[2 * i] = Math.round(255 * path(x, z));
+      let shade = 0;
+      for (const [cx, cz, r] of feet) {
+        const d2 = (x - cx) ** 2 + (z - cz) ** 2;
+        if (d2 < r * r) shade = Math.max(shade, step(1, .08, d2 / (r * r)));
+      }
+      trail[2 * i + 1] = Math.round(255 * shade);
+    }
+    g.setAttribute('aTrail', new THREE.Uint8BufferAttribute(trail, 2, true));
+
+    // Only collapse level tiles. Keep every seam vertex next to a detailed tile,
+    // including the irregularly spaced columns where the planting field starts.
+    const n = 4, rows = p.count / stride, coarse = new Uint8Array(p.count);
+    for (let z = 0; z + n < rows; z += n) for (let x = 0; x + n < stride; x += n) {
+      const a = z * stride + x;
+      let flat = true;
+      for (let j = 0; j <= n && flat; j++) for (let i = 0; i <= n; i++) {
+        const v = a + j * stride + i;
+        if (p.getY(v) !== p.getY(a) || trail[2*v] || trail[2*v+1] ||
+            Math.abs(aHoney.getX(v)) < 1.45 || Math.abs(aSand.getX(v)) < 1.85 ||
+            Math.abs(aPool.getX(v)) < 1.1) { flat = false; break; }
+      }
+      coarse[a] = +flat;
+    }
+    const idx = [];
+    for (let z = 0; z < rows - 1; z += n) for (let x = 0; x < stride - 1; x += n) {
+      const a = z * stride + x;
+      if (!coarse[a]) {
+        for (let j = 0; j < n && z+j < rows-1; j++) for (let i = 0; i < n && x+i < stride-1; i++) {
+          const v = a + j * stride + i, w = v + stride;
+          if (outside[v] < 2.6) idx.push(v,w,v+1);
+          if (outside[w] < 2.6) idx.push(w,w+1,v+1);
+        }
+        continue;
+      }
+      const b = a + n * stride, mid = a + n/2 * (stride + 1);
+      const side = (start, delta, neighbour) => {
+        const step = coarse[neighbour] ? n : 1;
+        for (let k = 0; k < n; k += step) idx.push(mid, start + k*delta, start + (k+step)*delta);
+      };
+      side(a, stride, a-n); side(b, 1, b); side(b+n, -stride, a+n); side(a+n, -1, a-n*stride);
+    }
+    // Discard unused vertices before any buffers reach the GPU.
+    const map = new Int32Array(p.count).fill(-1);
+    let count = 0;
+    for (const v of idx) if (map[v] < 0) map[v] = count++;
+    for (const [name, attr] of Object.entries(g.attributes)) {
+      const k = attr.itemSize, data = new attr.array.constructor(count * k);
+      for (let v = 0; v < p.count; v++) if (map[v] >= 0)
+        for (let j = 0; j < k; j++) data[map[v]*k+j] = attr.array[v*k+j];
+      g.setAttribute(name, new THREE.BufferAttribute(data, k, attr.normalized));
+    }
+    g.setIndex(idx.map(v => map[v]));
   }
-  get groundMore() { return ['attribute float aWay; varying float vWay;', 'vWay = aWay;', 'varying float vWay;']; }
 
   hills() {
     const A = 240, R = 46, pos = [], idx = [], rim = Array.from({ length: A + 1 }, (_, i) => { const a = i / A * Math.PI * 2; let d = 45; while (edge(MIDDLE.x + Math.sin(a) * d, MIDDLE.z + Math.cos(a) * d) > 0) d -= 0.05; return d + 2; });      // rim: where the land she walks on ends, in every direction
