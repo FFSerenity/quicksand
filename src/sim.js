@@ -1,16 +1,17 @@
 // What happens in the game, with no drawing and no sound: test/play.mjs plays this same code in Node.
 // step(dt, input) moves everything on; what happened comes back in this.events for the pictures and the sound to follow.
 import { T, BODY_H, BODY_R, PAINTED } from './config.js';
-import { PITS, POOL, HOUSE, AIMS, CAVE, beeAt, MIDDLE, PLAY_R, SPAWN, SOLIDS, pitAt, sandInside, poolInside, groundHeight } from './world.js';
+import { PITS, POOL, HOUSE, AIMS, CAVE, beeAt, edge, SPAWN, SOLIDS, pitAt, sandInside, poolInside, groundHeight } from './world.js';
 import { Field } from './field.js';
 import { Coat, PART, RGB } from './body.js';
 import { Pose } from './pose.js';
+import { Garden, SUNFLOWER } from './garden.js';
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v)), lerp = (a, b, t) => a + (b - a) * t;
 export function seeded(a) { return () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 
 // The two places she can be in. out(x, z): how far outside of it a point is.
-const MEADOW = { pitAt, poolInside, ground: groundHeight, solids: SOLIDS, out: (x, z) => Math.hypot(x - MIDDLE.x, z - MIDDLE.z) - PLAY_R };
+const MEADOW = { pitAt, poolInside, ground: groundHeight, solids: SOLIDS, out: edge };
 const BELOW = CAVE && { pitAt: () => null, poolInside: () => -9, ground: CAVE.ground, solids: CAVE.solids, out: (x, z) => 0.5 - CAVE.inside(x, z) };
 
 export class Sim {
@@ -22,7 +23,7 @@ export class Sim {
     this.water = new Field(POOL.x, POOL.z, 4.6, 72, poolInside);
     this.murk = new Field(POOL.x, POOL.z, 4.6, 40, poolInside); this.dye = [0, 1, 2].map(() => new Field(POOL.x, POOL.z, 4.6, 40, poolInside));      // how cloudy the water is, and with what colour
     this.coat = new Coat(this.rnd); this.pose = new Pose();
-    this.events = []; this.time = 0;
+    this.events = []; this.time = 0; this.garden = PAINTED ? new Garden() : null;
     this.p = { x: SPAWN.x, y: 0, z: SPAWN.z, vx: 0, vy: 0, vz: 0, yaw: SPAWN.yaw, grounded: true, goo: 0, kind: null, water: 0, spit: false };   // goo: how deep she is in honey or sand, kind: which
     this.lag = 0; this.tapT = 9; this.coyote = 0; this.want = 0; this.heldT = 0; this.underT = 0; this.bubbleT = 0; this.stepD = 0; this.air = 0; this.stirred = 0; this.happy = 0; this.drip = 0; this.duck = 0; this.dirty = false; this.washing = 0; this.away = 0; this.tracks = 0; this.trackD = 0; this.foot = 1; this.trickle = 0; this.stood = 0; this.soaked = false; this.fling = 0; this.gazeAt = null; this.viewer = null; this.cannon = null; this.hatchT = 0;
     this.gooAt = Object.fromEntries(PITS.map(p => [p.kind, (x, z) => p.level(x, z) + this.goo[p.kind].sample(x, z)]));
@@ -36,7 +37,7 @@ export class Sim {
     if (this.cannon) return this.cannon.phase === 'aim' ? { x: this.cannon.target.x, y: 0, z: this.cannon.target.z } : null;
     if (p.goo > 0.45) return this.viewer || null;
     if (this.below) { if (!c) return null; if (c.open) return { x: 0, y: 0.9, z: 0 }; CAVE.stars.forEach((s, i) => { if (!c.got[i]) see(s.x, s.y, s.z, 7.5); }); return best; }
-    if (PAINTED) for (let b = 0; b < 3; b++) see(...beeAt(b, this.time), 4.6); if (HOUSE && !best) see(HOUSE.hatch.x, 1.9, HOUSE.hatch.z, 4.5); return best;
+    if (PAINTED) for (let b = 0; b < 3; b++) see(...beeAt(b, this.time), 4.6); const g = this.garden && this.garden.last; if (g && this.time - g.at < 1.5) see(g.x, 0.2, g.z, 3.2); if (HOUSE && !best) see(HOUSE.hatch.x, 1.9, HOUSE.hatch.z, 4.5); return best;
   }
   body() { const p = this.p; return { x: p.x, y: p.y + this.lag, z: p.z, yaw: p.yaw, speed: Math.hypot(p.vx, p.vz), vy: p.vy, goo: p.goo, water: p.water, grounded: p.grounded, spit: p.spit || !!this.cannon || !!this.trip && this.trip.phase !== 'in', tilt: this.tilt || 0, perch: !!this.cannon && this.cannon.phase === 'aim', gaze: this.gazeAt, viewer: this.viewer, calm: this.mood === 'calm' || this.mood === 'happy' }; }
   emit(type, data) { this.events.push({ type, x: this.p.x, y: this.p.y, z: this.p.z, ...data }); }
@@ -68,6 +69,7 @@ export class Sim {
     this.events.length = 0;
     this.time += dt; this.hatchT = Math.max(0, this.hatchT - dt);
     this.orbit = Math.max(0, this.orbit - dt);
+    if (this.garden) this.garden.step(dt, this.time, (type, data) => this.emit(type, data), i => this.coat.world.slice(i * 3, i * 3 + 3));
     if (this.cannon) return this.ride(dt, input);
     if (this.trip && this.trip.phase !== 'in') return this.travel(dt);
     const { pitAt, poolInside, ground: groundHeight } = this.place, p = this.p, pit = pitAt(p.x, p.z), inPool = poolInside(p.x, p.z) > 0, wasY = p.y, G = pit ? T[pit.kind] : null;
@@ -134,7 +136,7 @@ export class Sim {
     if (p.y <= above + 0.001 || (wasGround && p.vy <= 0 && goo === 0 && water === 0 && p.y - above < 0.12 && !pitAt(p.x, p.z))) {
       if (above > p.y + 0.03) this.lag += p.y - above;       // a step up: the feet are there at once, the picture catches up
       p.y = above; if (p.vy < 0) p.vy = 0; p.grounded = true;
-      if (!wasGround && wasVy < -3 && !wasGoo && !wasWater) { this.pose.kick(wasVy * 0.35); this.emit('land', { speed: -wasVy }); }
+      if (!wasGround && wasVy < -3 && !wasGoo && !wasWater) { this.pose.kick(wasVy * 0.35); this.emit('land', { speed: -wasVy }); this.scatter(3, 0.35, 0.95, 0.1); }
     }
     this.lag *= Math.exp(-13 * dt);
     this.air = p.grounded || goo || water ? 0 : this.air + dt;
@@ -195,7 +197,7 @@ export class Sim {
     if (p.goo > 0) this.tracks = 18; else if (p.water > 0.1) this.tracks = 0;
     if (this.trip) this.tracks = 0; if (this.tracks > 0 && p.grounded && !at && (fell === undefined ? (this.trackD += moving * dt) > 0.42 : fell)) { this.trackD = 0; this.print(fell, foot); }
     // when she has been in something and then stands still on dry ground, she shakes herself: loose grains and drops fly, the coat stays on
-    if (PAINTED) { if (p.goo > 0.4 || p.water > 0.7) this.soaked = true; this.stood = p.grounded && moving < 0.12 && p.goo === 0 && p.water < 0.05 && !p.spit ? this.stood + dt : 0; if (this.soaked && this.stood > 0.45) { this.soaked = false; this.pose.shake(); this.fling = 1.05; this.emit('shake', { sandy: this.coat.sandy > 0.05, honey: this.coat.sticky > 0.05 }); } }
+    if (PAINTED) { if (p.goo > 0.4 || p.water > 0.7) this.soaked = true; this.stood = p.grounded && moving < 0.12 && p.goo === 0 && p.water < 0.05 && !p.spit ? this.stood + dt : 0; if (this.soaked && this.stood > 0.45) { this.soaked = false; this.pose.shake(); this.fling = 1.05; this.emit('shake', { sandy: this.coat.sandy > 0.05, honey: this.coat.sticky > 0.05 }); this.shaken(); } }
     // away from the pool for a moment: whatever she sticks in next starts from its top layer again
     if (p.goo > 0 || this.trip) this.away = 0; else if (!at && (this.away += dt) > 0.4 && this.away - dt <= 0.4) this.coat.forget();
 
@@ -296,7 +298,22 @@ export class Sim {
   // one footprint, in whatever is on that foot
   print(fell, foot) {
     const c = this.coat, side = this.foot = fell || -this.foot, [s, e] = c.range[PART[(foot ? 'foot' : 'leg') + (side > 0 ? 'L' : 'R')]]; let k = s; for (let q = s; q < e; q++) if (c.world[q * 3 + 1] < c.world[k * 3 + 1]) k = q; this.tracks--;
-    const what = c.sand[k] > 0.3 ? 'sand' : c.honey[k] > 0.15 ? 'honey' : null; if (what) this.emit('print', { what, hue: c.hue[k], x: foot ? foot[12] : this.p.x + Math.cos(this.p.yaw) * 0.12 * side, z: foot ? foot[14] : this.p.z - Math.sin(this.p.yaw) * 0.12 * side, yaw: this.p.yaw, left: this.tracks / 18 });
+    const what = c.sand[k] > 0.3 ? 'sand' : c.honey[k] > 0.15 ? 'honey' : null; if (what && this.garden && foot) this.garden.sow(foot[12], foot[14], what === 'honey' ? SUNFLOWER : c.hue[k], { fly: 0.2 }); if (what) this.emit('print', { what, hue: c.hue[k], x: foot ? foot[12] : this.p.x + Math.cos(this.p.yaw) * 0.12 * side, z: foot ? foot[14] : this.p.z - Math.sin(this.p.yaw) * 0.12 * side, yaw: this.p.yaw, left: this.tracks / 18 });
+  }
+
+  // what flies off her when she shakes herself or lands from a jump comes up as flowers, where it falls on grass: n seeds, r0 to r1 away from her, over so many seconds
+  scatter(n, r0, r1, over) {
+    if (!this.garden || this.trip) return 0; const c = this.coat, p = this.p, turn = this.rnd() * 6.283; let sown = 0;
+    for (let i = 0; i < n; i++) {
+      const y = p.y + (i * 7 % n + this.rnd()) / n * 1.75; let q = 0, far = 9; for (let k = 0; k < 30; k++) { const o = Math.floor(this.rnd() * c.n), d = Math.abs(c.world[o * 3 + 1] - y); if (d < far) { far = d; q = o; } }      // from head to foot, so that every colour on her gets its turn
+      const kind = c.honey[q] > 0.25 ? SUNFLOWER : c.sand[q] > 0.3 ? c.hue[q] : -1; if (kind < 0) continue;      // a bare spot has nothing to give
+      const a = turn + (i + this.rnd() * 0.7) / n * 6.283, r = lerp(r0, r1, Math.sqrt(this.rnd())); if (this.garden.sow(p.x + Math.cos(a) * r, p.z + Math.sin(a) * r, kind, { dot: q, go: 0.05 + over * i / n, fly: 0.3 + r * 0.16 })) sown++;
+    } return sown;
+  }
+  // a good shake. If it is only water that flies, the flowers round her drink it.
+  shaken() {
+    if (!this.garden || this.trip) return; const c = this.coat, p = this.p; if (this.scatter(16, 0.6, 2.1, 0.85) > 3) this.happy = Math.max(this.happy, 1.6);
+    if (c.sandy < 0.03 && c.sticky < 0.03) { let wet = 0; for (let i = 0; i < c.n; i += 7) wet += c.wet[i]; if (wet * 7 / c.n > 0.25) { const got = this.garden.water(p.x, p.z, 2.4, this.time + 0.45); if (got.length) { this.happy = Math.max(this.happy, 1.6); this.emit('drink', { list: got.map(f => [f.x, f.z]) }); } } }
   }
 
   burp() {
@@ -305,7 +322,7 @@ export class Sim {
       const a = i / 32 * Math.PI * 2, s = Math.sin(a), c = Math.cos(a);
       let d = 0; while (d < 12 && pit.inside(p.x + s * d, p.z + c * d) > -1.0) d += 0.1;
       const x = p.x + s * d, z = p.z + c * d;
-      if (poolInside(x, z) > -0.4 || PITS.some(o => o !== pit && o.inside(x, z) > -0.35) || SOLIDS.some(o => Math.hypot(o.x - x, o.z - z) < o.r + 0.9) || groundHeight(x, z) !== 0 || Math.hypot(x - MIDDLE.x, z - MIDDLE.z) > PLAY_R - 0.5) continue;
+      if (poolInside(x, z) > -0.4 || PITS.some(o => o !== pit && o.inside(x, z) > -0.35) || SOLIDS.some(o => Math.hypot(o.x - x, o.z - z) < o.r + 0.9) || groundHeight(x, z) !== 0 || edge(x, z) > -0.5) continue;
       if (!best || d < best.d) best = { d, s, c, a };
     }
     if (!best) return;

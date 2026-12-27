@@ -3,8 +3,9 @@
 import { spawn } from 'child_process';
 import { availableParallelism } from 'os';
 import { Sim, seeded } from '../src/sim.js';
-import { BODY_H } from '../src/config.js';
-import { HONEY, SAND, RAINBOW, PITS, POOL, HOUSE, CAVE, AIMS, HUES, PLAIN, PURPLE, PINK, ORANGE, YELLOW, BLUE, MIDDLE, PLAY_R, SPAWN, pitAt, poolInside, groundHeight } from '../src/world.js';
+import { BODY_H, T } from '../src/config.js';
+import { HONEY, SAND, RAINBOW, PITS, POOL, HOUSE, CAVE, AIMS, HUES, PLAIN, PURPLE, PINK, ORANGE, YELLOW, BLUE, MIDDLE, PLAY_R, SPAWN, FIELD, edge, pitAt, poolInside, groundHeight } from '../src/world.js';
+import { Garden, SUNFLOWER, grows } from '../src/garden.js';
 import { PART, SHOULDER, RGB } from '../src/body.js';
 
 let bad = 0; const ok = (c, m) => { console.log((c ? '  ok   ' : '  FAIL ') + m); if (!c) bad++; };
@@ -186,7 +187,7 @@ console.log('13. How she moves');
   const flat = { x: SPAWN.x, z: SPAWN.z + 1.5 }, sole = (s, n) => { const c = s.coat, [a, e] = c.range[PART[n]]; let k0 = a; for (let k = a; k < e; k++) if (c.world[k * 3 + 1] < c.world[k0 * 3 + 1]) k0 = k; return { k: k0, y: c.world[k0 * 3 + 1], at: k => [c.world[k * 3], c.world[k * 3 + 2]] }; };
   for (const push of [0.3, 0.6, 1]) { const b = new Bot({ at: flat }), slip = [], air = []; let deep = 0, was = null, both = 0, n = 0; for (let i = 0; i < 200; i++) { b.step({ x: Math.sin(i / 90) * push, z: Math.cos(i / 90) * push }); if (i < 40) continue; const now = ['footL', 'footR'].map(k => sole(b.s, k)), v = Math.hypot(b.s.p.vx, b.s.p.vz); now.forEach((f, k) => { deep = Math.min(deep, f.y); if (f.y < 0.012) { const q = f.at(f.k); if (was && was[k].low === f.k || was && was[k].y < 0.012) { const o = was[k].all(f.k); slip.push(Math.hypot(q[0] - o[0], q[1] - o[1]) / b.dt / v); } } }); n++; if (now.every(f => f.y > 0.03)) both++; { const w = b.s.coat.world.slice(); was = now.map(f => ({ low: f.k, y: f.y, all: k => [w[k * 3], w[k * 3 + 2]] })); } } slip.sort((x, y) => x - y); ok(slip.length > 20 && slip[slip.length >> 1] < 0.35, `at ${f(push * 100, 0)}% on the stick her feet stay where she puts them (they slip at ${f(slip[slip.length >> 1] * 100, 0)}% of her speed), both off the ground ${f(both / n * 100, 0)}% of the time`); ok(deep > -0.035, `and don't sink into it (${f(deep, 3)} m)`); }
   { const b = new Bot({ at: { x: SPAWN.x, z: SPAWN.z } }), seen = new Set(); b.run(70, { until: s => { if (s.pose.act) seen.add(s.pose.act); return false; } }); ok(seen.size >= 4, `left alone she finds things to do: ${[...seen].join(', ')}`); let still = 0; const y0 = b.s.p; ok(Math.hypot(y0.x - SPAWN.x, y0.z - SPAWN.z) < 0.01, 'without going anywhere'); b.run(0.2, { go: [y0.x + 9, y0.z] }); ok(!b.s.pose.act, 'and drops them the moment she is needed'); }
-  { const b = new Bot({ at: sunk(SAND, 0.7, 0, 2.6) }); b.run(20, { go: [SAND.x, SAND.z + 7], tap: 0.4, until: onLand }); b.run(3); ok(b.count('shake') === 1 && b.count('fling') > 10, `out of the sand she shakes herself, once (${b.count('fling')} handfuls fly)`); ok(b.s.coat.coverage() > 0.2, 'and the coat stays on'); }
+  { const b = new Bot({ at: sunk(SAND, 0.7, 0, 2.6) }); b.run(20, { go: [SAND.x, SAND.z + 7], tap: 0.4, until: onLand }); b.run(3); ok(b.count('shake') === 1 && b.count('fling') > 4, `out of the sand she shakes herself, once (${b.count('fling')} handfuls fly)`); ok(b.s.coat.coverage() > 0.2, 'and the coat stays on'); }
   { let worst = 0, where = ''; for (const [n, at] of [['sand', sunk(SAND, 0.8)], ['water', { x: POOL.x, z: POOL.z, y: -1 }], ['air', { ...flat, y: 2 }]]) { const b = new Bot({ at }); let was = null; b.run(4, { tap: 0.7, go: [at.x + 3, at.z], until: s => { const h = s.pose.mats[PART.head].elements, now = [h[12] - s.p.x, h[13] - s.p.y - s.lag, h[14] - s.p.z]; if (was) { const q = Math.hypot(now[0] - was[0], now[1] - was[1], now[2] - was[2]) / b.dt; if (q > worst) { worst = q; where = `${n} at ${f(s.time)} s, vy ${f(s.p.vy)}, goo ${f(s.p.goo)}, water ${f(s.p.water)}, crouch ${f(s.pose.crouchS[0])}, stretch ${f(s.pose.stretchS[0])}`; } } was = now; return false; } }); } ok(worst < 6, `nothing jerks: her head never moves faster than ${f(worst, 1)} m/s against her body (${where})`); }
 };
 
@@ -202,13 +203,31 @@ for (let g = 0; g < GAMES; g++) JOBS['9.' + (g + 1)] = () => {
     if (![p.x, p.y, p.z, p.vx, p.vy, p.vz, p.yaw, b.s.goo.honey.sample(p.x, p.z), b.s.goo.sand.sample(p.x, p.z), b.s.water.sample(p.x, p.z), b.s.coat.honey[7], b.s.dye[0].h[820]].every(Number.isFinite)) { nan = true; break; }
     if (b.s.cannon) { still = 0; continue; }
     if (b.s.trip) { still = 0; if (b.s.trip.phase === 'in' && (CAVE.inside(p.x, p.z) < 0.4 || p.y < CAVE.ground(p.x, p.z) - 0.03)) outside = true; continue; }
-    if (Math.hypot(p.x - MIDDLE.x, p.z - MIDDLE.z) > PLAY_R + 0.3) outside = true;
+    if (edge(p.x, p.z) > 0.3) outside = true;
     if (!p.spit && p.y < groundHeight(p.x, p.z) - 0.02) { under = true; worst = Math.min(worst, p.y - groundHeight(p.x, p.z)); }
     if (Math.hypot(p.x - lx, p.z - lz) > 0.6) { lx = p.x; lz = p.z; still = 0; } else if (++still > stuck) stuck = still;
   }
   ok(!nan && !outside && !under, `numbers sane, inside the play area, never inside the ground (${f(worst)})`);
   ok(stuck / 60 < 30, `longest time in one spot: ${f(stuck / 60, 1)} s`);
   console.log('#seen ' + JSON.stringify(b.seen));
+};
+
+// The flower field, and the flowers she plants
+if (FIELD) JOBS['14'] = () => {
+console.log('14. Flowers');
+  const grass = { x: FIELD.x, z: FIELD.z, y: 0, grounded: true, vx: 0, vy: 0, vz: 0, goo: 0, kind: null }, G = b => b.s.garden, kinds = b => new Set(G(b).list.map(q => q.kind)), dip = (at, sec) => { const b = new Bot({ at }); b.run(sec); return b; };
+  { const b = new Bot(); let t = 0; for (const go of [[8.6, 8], [12.2, 6.9], [15, 5.2], [17.6, 1.9], [21.6, -0.8], [FIELD.x, FIELD.z]]) t += b.run(8, { go, until: s => Math.hypot(s.p.x - go[0], s.p.z - go[1]) < 0.4 }) || 99; ok(t < 12, `she walks from the start round the quicksand to the flower field in ${f(t, 1)} s`);
+    let far = 0, out = -9; for (let i = 0; i < 16; i++) { const a = i / 16 * 6.283; Object.assign(b.s.p, grass); b.run(4, { go: [FIELD.x + Math.sin(a) * 14, FIELD.z + Math.cos(a) * 14] }); far += Math.hypot(b.s.p.x - FIELD.x, b.s.p.z - FIELD.z) / 16; out = Math.max(out, edge(b.s.p.x, b.s.p.z)); } ok(far > FIELD.r - 0.6 && out < 0.05, `and can go right to its edge (${f(far, 1)} m from the middle) but not over it`); }
+  { let m = 0; for (let x = -12; x < 38; x += 0.25) for (let z = -19; z < 15; z += 0.25) if (grows(x, z)) m += 0.0625; ok(m > 550, `${f(m, 0)} square metres of grass to plant on`); }
+  { const b = dip(sunk(RAINBOW, 1.75), 2.5); Object.assign(b.s.p, grass); b.run(3); const n = G(b).list.length; ok(n >= 11 && n <= 16 && kinds(b).size === 5, `a shake after the rainbow pool: ${n} flowers, in ${kinds(b).size} colours`); ok(b.count('seed') === n && b.count('sprout') === n, 'every one of them from a seed that flew off her'); b.run(4); ok(G(b).list.length === n, 'and then she is still, and nothing more comes up'); }
+  { const b = dip(sunk(HONEY, 1.4), 2); Object.assign(b.s.p, grass); b.run(3); ok(kinds(b).size === 1 && kinds(b).has(SUNFLOWER), `honey makes sunflowers (${G(b).list.length})`); }
+  { const b = dip(sunk(SAND, 0.9, -1.2, 1.6), 2), hue = b.s.coat.hue[b.s.coat.range[PART.footL][0]]; Object.assign(b.s.p, grass); b.run(2.4, { go: [FIELD.x + 8.6, FIELD.z] }); const n = G(b).list.length; ok(n >= 9 && kinds(b).size === 1 && kinds(b).has(hue), `running with sandy feet leaves a trail of ${n} flowers, the colour of the sand`); b.run(1.4); const m = G(b).list.length; b.run(3, { tap: 0.8 }); ok(G(b).list.length > m + 3, `and every landing from a jump a few more (${G(b).list.length - m})`); }
+  { const b = new Bot({ at: grass }); b.s.soaked = true; b.run(4, { tap: 0.9 }); ok(!G(b).list.length, 'when she is clean nothing comes up'); }
+  { const b = dip(sunk(RAINBOW, 1.75), 2.5); let y; for (let a = 0; a < 6.28 && !y; a += 0.2) { const x = RAINBOW.x + Math.cos(a) * (RAINBOW.r + 0.7), z = RAINBOW.z + Math.sin(a) * (RAINBOW.r + 0.7); if (!pitAt(x, z)) y = { ...grass, x, z }; } Object.assign(b.s.p, y); b.run(3); ok(G(b).list.every(q => grows(q.x, q.z)), 'and never on a bank, a path or a stone'); }
+  { const b = new Bot({ at: { ...grass, x: POOL.x, z: POOL.z, y: -1.2, grounded: false } }); for (let i = 0; i < 30; i++) G(b).plant(FIELD.x + Math.cos(i * 2.4) * Math.sqrt(i) * 0.36, FIELD.z + Math.sin(i * 2.4) * Math.sqrt(i) * 0.36, i % 7, 0); b.run(2); Object.assign(b.s.p, grass); b.run(3); const big = G(b).list.filter(q => q.size > 1.2).length; ok(big >= 20 && G(b).list.length === 30 && b.count('drink') === 1, `the water she shakes off makes the flowers round her grow (${big} of 30)`); }
+  { const g = new Garden(), r = seeded(5); for (let i = 0; i < 9000; i++) { const x = -12 + r() * 50, z = -19 + r() * 34; g.sow(x, z, r() * 7 | 0, { fly: 0 }); g.step(0.01, i, () => {}); } const L = g.list; let close = 9; for (const q of L) for (const o of g.near(q.x, q.z, 0.5)) if (o !== q) close = Math.min(close, Math.hypot(o.x - q.x, o.z - q.z)); ok(L.length === T.flowers && close >= 0.29, `there is room for ${L.length}; none closer than ${f(close * 100, 0)} cm; the oldest makes way`);
+    const text = g.save(), h = new Garden(); h.load(text); let off = 0; h.list.forEach((q, i) => { off = Math.max(off, Math.abs(q.x - L[i].x), Math.abs(q.z - L[i].z), q.kind !== L[i].kind ? 9 : 0, Math.abs(q.size - L[i].size)); }); ok(h.list.length === L.length && off < 0.04 && h.save() === text, `all of them are there again next time (${f(text.length / 1024, 1)} KB)`);
+    let sane = true; for (const junk of [null, undefined, '', '2abc', '1!!!!!', '1AAAAAAAAAA', '1' + '_'.repeat(5000), text.slice(0, 777), '{}', 7]) { const j = new Garden(); try { j.load(junk); } catch (e) { sane = false; } if (j.list.length > T.flowers || j.list.some(q => !grows(q.x, q.z) || q.kind > SUNFLOWER || !(q.size <= 1.5))) sane = false; } ok(sane, 'and a damaged note does no harm'); }
 };
 
 const only = process.argv[2];

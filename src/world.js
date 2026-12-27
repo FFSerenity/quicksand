@@ -23,6 +23,13 @@ export const POOL = Object.assign(blob(5.4, -8.7, 3.9, [[2, 0.26, 2], [5, 0.14, 
 
 export const MIDDLE = { x: 5.4, z: -2.4 };
 export const PLAY_R = PAINTED ? 16.4 : 14.6;   // she can walk this far from the middle
+// The flower field, east of the two sand pools: open grass with nothing on it, for what she plants (painted look only).
+export const FIELD = PAINTED ? { x: 27, z: -3.5, r: 10 } : null;
+// How far outside the place she can walk in a point is: the round meadow and the field run into each other like two drops. Negative inside.
+export const edge = (x, z) => { const a = Math.hypot(x - MIDDLE.x, z - MIDDLE.z) - PLAY_R; if (!FIELD) return a; const b = Math.hypot(x - FIELD.x, z - FIELD.z) - FIELD.r, k = 5, h = Math.max(0, k - Math.abs(a - b)) / k; return Math.min(a, b) - h * h * k / 4; };
+// The trodden paths: from where she starts, between the pools, to the water; and round the quicksand to the flower field. wayTo: how far a point is from the nearest.
+const WAYS = [[[5.6, 19], [5.0, 12.5], [5.4, 7], [5.75, 2.5], [5.5, -1.5], [5.3, -5]], ...(FIELD ? [[[5.2, 9.6], [8.6, 8.0], [12.2, 6.9], [15.0, 5.2], [17.6, 1.9], [21.6, -0.8]]] : [])];
+export const wayTo = (x, z) => { let m = 9; for (const W of WAYS) for (let i = 1; i < W.length; i++) { const [ax, az] = W[i - 1], [bx, bz] = W[i], dx = bx - ax, dz = bz - az, t = Math.min(1, Math.max(0, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz))); m = Math.min(m, Math.hypot(x - ax - dx * t, z - az - dz * t)); } return m; };
 export const SPAWN = { x: 5.4, z: 7.0, yaw: Math.PI };
 
 export const pitAt = (x, z) => { for (const p of PITS) if (p.inside(x, z) > 0) return p; return null; };
@@ -32,8 +39,8 @@ export const poolInside = POOL.inside;
 
 // Rolling country all round, open towards the far end (-z), where the view is. Only the painted look uses it.
 function country(x, z) {
-  const dx = x - MIDDLE.x, dz = z - MIDDLE.z, d = Math.hypot(dx, dz), t = d - PLAY_R - 0.4; if (t <= 0) return 0;
-  const open = smooth(0.35, 0.9, -dz / d), n = 0.5 + 0.5 * Math.sin(x * 0.13 + 1.7 * Math.sin(z * 0.09)) * Math.cos(z * 0.11 - 0.6), m = 0.5 + 0.5 * Math.sin(x * 0.045 + 2) * Math.cos(z * 0.05 + 1);
+  const t = edge(x, z) - 0.4; if (t <= 0) return 0;
+  const north = o => smooth(0.35, 0.9, (o.z - z) / Math.hypot(x - o.x, z - o.z)), open = Math.max(north(MIDDLE), north(FIELD)), n = 0.5 + 0.5 * Math.sin(x * 0.13 + 1.7 * Math.sin(z * 0.09)) * Math.cos(z * 0.11 - 0.6), m = 0.5 + 0.5 * Math.sin(x * 0.045 + 2) * Math.cos(z * 0.05 + 1);
   return smooth(0, 9, t) * (0.35 + n * 1.5) * (1 - open * 0.85) + smooth(6, 34, t) * (2 + 6 * m) * (1 - open) - open * smooth(4, 30, t) * 3.4;
 }
 // Blocky hills all round the edge of the play area.
