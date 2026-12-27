@@ -255,6 +255,7 @@ export class Look {
         vec4 n1 = texture2D(uNoise, vW.xz * .23 + uTime * vec2(.012, .007)), n2 = texture2D(uNoise, vW.xz * .31 - uTime * vec2(.009, .013));
         float murk = smoothstep(.02, .75, gMurk * (.75 + .6 * n1.r)); vec3 clear = mix(${glsl('#7fdcd6')}, ${glsl('#2aa6b8')}, smoothstep(0., 2.6, vIn));
         gFoam = smoothstep(.55, .8, n2.g + .55 * smoothstep(.38, .04, vIn) - .12) * smoothstep(.5, .1, vIn);
+        ${this.shallows || ''}
         float facing = clamp(dot(normalize(vNormal), normalize(vViewPosition)), 0., 1.);
         diffuseColor.rgb = mix(mix(clear, stain, murk), vec3(1.), gFoam * .8);
         diffuseColor.a = clamp(mix(.3 + .22 * smoothstep(0., 2.5, vIn), .86, murk) + .5 * pow(1. - facing, 3.) + gFoam * .5, 0., 1.);`,
