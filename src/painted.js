@@ -115,7 +115,15 @@ export class Painted extends Look {
     wood.push(...bluffs(this.scene, fall));
     const lump = detail => { const ico = new THREE.IcosahedronGeometry(1, detail), ip = ico.attributes.position; for (let i = 0; i < ip.count; i++) { const x = ip.getX(i), y = ip.getY(i), z = ip.getZ(i), k = 1 + (fbm(x * 2.4 + 5 + z, y * 2.4 + z * 2.4, 3) - 0.5) * 0.5; ip.setXYZ(i, x * k, y * k, z * k); } return ico; }, near = lump(2), far = lump(1);
     const slices = Array.from({ length: 8 }, () => []); for (const w of wood) slices[Math.floor((Math.atan2(w[0] - MIDDLE.x, w[2] - MIDDLE.z) / 6.28319 + 1) * 8) % 8].push(w);
-    const woodM = extend(new THREE.MeshLambertMaterial(), { key: 'wood', vPars: 'varying vec3 vP; varying vec3 vN2;', vMain: 'vP = position; vN2 = mat3(instanceMatrix) * normal;', fPars: 'varying vec3 vP; varying vec3 vN2;', bump: 'normal = normalize((viewMatrix * vec4(normalize(vP * vec3(1., 1.3, 1.) + vec3(0., .25, 0.)), 0.)).xyz);', color: 'vec4 t = texture2D(uNoise, vec2(atan(vP.x, vP.z) * .42, vP.y * .55)), t2 = texture2D(uNoise, vP.xz * 1.1 + vP.y * .7); float lf = t.g * .55 + t2.g * .45; diffuseColor.rgb *= mix(.46, 1.24, smoothstep(-.6, .9, vP.y + (lf - .5) * 2.2)) * (.74 + .52 * lf);' }); for (const s of slices) for (const [geo, some] of [[near, s.filter(w => Math.hypot(w[0] - MIDDLE.x, w[2] - MIDDLE.z) < 60)], [far, s.filter(w => Math.hypot(w[0] - MIDDLE.x, w[2] - MIDDLE.z) >= 60)]]) if (some.length) fill(geo, woodM, some).computeBoundingSphere();
+    const woodM = extend(new THREE.MeshLambertMaterial(), { key: 'wood', vPars: 'varying vec3 vP; varying vec3 vN2;', vMain: 'vP = position; vN2 = mat3(instanceMatrix) * normal;', fPars: 'varying vec3 vP; varying vec3 vN2;', bump: 'normal = normalize((viewMatrix * vec4(normalize(vP * vec3(1., 1.3, 1.) + vec3(0., .25, 0.)), 0.)).xyz);', color: `
+        // Colour in broad clumps and catch the light on smaller leaf edges.
+        vec4 clump = texture2D(uNoise, (vP.xy + vP.z * vec2(.37, .25)) * .12);
+        vec4 leaf = texture2D(uNoise, (vP.xz + vP.y * vec2(.4, .72)) * .46);
+        float edge = smoothstep(.36, .67, clump.g * .68 + leaf.r * .32);
+        float sun = smoothstep(-.72, 1.05, vP.y + .62 * (edge - .5));
+        diffuseColor.rgb *= mix(vec3(.29, .46, .51), vec3(1.32, 1.19, .87), sun) * (.80 + .34 * edge);
+        diffuseColor.rgb += vec3(.075, .065, .014) * sun * smoothstep(.67, .83, leaf.g);` });
+    for (const s of slices) for (const [geo, some] of [[near, s.filter(w => Math.hypot(w[0] - MIDDLE.x, w[2] - MIDDLE.z) < 45)], [far, s.filter(w => Math.hypot(w[0] - MIDDLE.x, w[2] - MIDDLE.z) >= 45)]]) if (some.length) fill(geo, woodM, some).computeBoundingSphere();
   }
 
   // The rainbow pool: its five colours lie on top of each other like sand in a bottle. On the surface they are stirred into one slow whirl;
@@ -168,25 +176,79 @@ export class Painted extends Look {
     // geometry helpers: a flat blade, given foot, lean and size; t runs from 0 at the root to 1 at the tip
     const make = build => { const pos = [], t = [], tone = [], idx = [], tri = (...v) => { for (const [x, y, z, q, c] of v) { idx.push(pos.length / 3); pos.push(x, y, z); t.push(q); tone.push(c || 0); } }; build(tri); const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(pos.map((_, i) => i % 3 === 1 ? 1 : 0), 3)); g.setAttribute('aT', new THREE.Float32BufferAttribute(t, 1)); g.setAttribute('aTone', new THREE.Float32BufferAttribute(tone, 1)); return g; };
     const blade = (tri, x, z, a, w, h, lean, tone = 0) => { const c = Math.cos(a) * w, s = Math.sin(a) * w, lx = -Math.sin(a) * lean, lz = Math.cos(a) * lean, at = (k, side, q) => [x + c * k * side + lx * q * q, h * q, z + s * k * side + lz * q * q, q, tone]; tri(at(1, -1, 0), at(1, 1, 0), at(0.82, 1, 0.5)); tri(at(1, -1, 0), at(0.82, 1, 0.5), at(0.82, -1, 0.5)); tri(at(0.82, -1, 0.5), at(0.82, 1, 0.5), at(0, 0, 1)); };
-    const tuft = make(tri => { for (let i = 0; i < 7; i++) { const a = r() * 6.283, d = Math.sqrt(r()) * 0.16; blade(tri, Math.cos(a) * d, Math.sin(a) * d, r() * 6.283, 0.011 + r() * 0.007, 0.6 + r() * 0.5, (r() - 0.5) * 0.7, r()); } });
-    const lav = make(tri => { for (let i = 0; i < 8; i++) { const a = r() * 6.283, d = Math.sqrt(r()) * 0.15, x = Math.cos(a) * d, z = Math.sin(a) * d, h = 0.78 + r() * 0.3, lx = (r() - 0.5) * 0.16, lz = (r() - 0.5) * 0.16; blade(tri, x, z, r() * 6.283, 0.007, h * 0.72, 0.05); for (let q = 0; q < 2; q++) { const y0 = h * (0.48 + q * 0.21), y1 = y0 + h * 0.30, w = 0.029 - q * 0.007, k0 = (y0 / h) ** 2, k1 = (y1 / h) ** 2; for (let e = 0; e < 3; e++) { const p = e / 3 * 6.283 + a, p2 = p + 2.094, ym = y0 + (y1 - y0) * 0.35; tri([x + lx * k0, y0, z + lz * k0, 0.9, 1.0], [x + lx * k1 + Math.cos(p) * w, ym, z + lz * k1 + Math.sin(p) * w, 0.95, 1.3 + q * 0.2], [x + lx * k1 + Math.cos(p2) * w, ym, z + lz * k1 + Math.sin(p2) * w, 0.95, 1.3 + q * 0.2]); tri([x + lx * k1 + Math.cos(p) * w, ym, z + lz * k1 + Math.sin(p) * w, 0.95, 1.4 + q * 0.2], [x + lx * k1, y1, z + lz * k1, 1, 2], [x + lx * k1 + Math.cos(p2) * w, ym, z + lz * k1 + Math.sin(p2) * w, 0.95, 1.4 + q * 0.2]); } } } });
-    const lavFar = make(tri => { for (let i = 0; i < 5; i++) { const a = r() * 6.283, d = Math.sqrt(r()) * 0.17, x = Math.cos(a) * d, z = Math.sin(a) * d, h = 0.8 + r() * 0.3, w = 0.040, y0 = h * 0.42, ym = h * 0.62; tri([x - 0.008, 0, z, 0, 0], [x + 0.008, 0, z, 0, 0], [x, y0, z, 0.8, 0]); for (let e = 0; e < 3; e++) { const p = e / 3 * 6.283 + a, p2 = p + 2.094, A = [x + Math.cos(p) * w, ym, z + Math.sin(p) * w, 0.95, 1.5], B = [x + Math.cos(p2) * w, ym, z + Math.sin(p2) * w, 0.95, 1.5]; tri([x, y0, z, 0.9, 1], A, B); tri(A, [x, h, z, 1, 2], B); } } });
+    // Draw the same stems at both distances. The compact meshes retain their
+    // roots, tips, tint and wind phase, without a second draw or alpha cards.
+    const blades = [], spikes = [];
+    for (let i = 0; i < 7; i++) {
+      const a = r() * 6.283, d = Math.sqrt(r()) * 0.16;
+      blades.push([Math.cos(a) * d, Math.sin(a) * d, r() * 6.283, 0.011 + r() * 0.007, 0.6 + r() * 0.5, (r() - 0.5) * 0.7, r()]);
+    }
+    const tuft = make(tri => { for (const args of blades) blade(tri, ...args); });
+    const tuftLite = make(tri => {
+      for (const [x, z, a, w, h, lean, tone] of blades) {
+        const dx = Math.cos(a), dz = Math.sin(a), width = w * 1.36;
+        tri([x - dx * width, 0, z - dz * width, 0, tone], [x + dx * width, 0, z + dz * width, 0, tone],
+          [x - dz * lean, h, z + dx * lean, 1, tone]);
+      }
+    });
+    for (let i = 0; i < 8; i++) {
+      const a = r() * 6.283, d = Math.sqrt(r()) * 0.15;
+      spikes.push([a, Math.cos(a) * d, Math.sin(a) * d, 0.78 + r() * 0.3, (r() - 0.5) * 0.16, (r() - 0.5) * 0.16, r() * 6.283]);
+    }
+    const lavenderMesh = (stems, detailed) => make(tri => {
+      for (const [a, x, z, h, lx, lz, turn] of stems) {
+        const point = (t, tone, angle = 0, width = 0) => [
+          x + lx * t * t + width * Math.cos(angle), h * t,
+          z + lz * t * t + width * Math.sin(angle), t, tone
+        ];
+        tri(point(0, 0, turn, -.01), point(0, 0, turn, .01), point(.66, .35));
+        // Interlocking violet bells nearby, a pair of tapered silhouettes farther out.
+        const tiers = detailed ? 3 : 1;
+        for (let j = 0; j < tiers; j++) {
+          const y = .43 + .165 * j, tip = detailed ? y + .25 : 1.01;
+          const width = (stems.length === 5 ? .044 : .032) - j * .004;
+          for (let side = 0; side < 2; side++) {
+            const angle = a + side * Math.PI / 2 + j * .82;
+            const edge = sign => point(y + (tip - y) * .39, 1.36 + j * .13 + sign * .08, angle, width * sign);
+            const left = edge(-1), right = edge(1);
+            tri(point(y, 1 + j * .11), left, right);
+            tri(left, point(tip, j === tiers - 1 ? 2 : 1.72), right);
+          }
+        }
+      }
+    });
+    const lav = lavenderMesh(spikes, true), lavLite = lavenderMesh(spikes, false);
+    const outerSpikes = [];
+    for (let i = 0; i < 5; i++) {
+      const a = r() * 6.283, d = Math.sqrt(r()) * .17;
+      outerSpikes.push([a, Math.cos(a) * d, Math.sin(a) * d, .8 + r() * .3, 0, 0, a]);
+    }
+    const lavFar = lavenderMesh(outerSpikes, false);
     const tuftFar = make(tri => { for (let i = 0; i < 6; i++) { const a = r() * 6.283, d = Math.sqrt(r()) * 0.17, x = Math.cos(a) * d, z = Math.sin(a) * d, t = r() * 6.283, w = 0.017, h = 0.62 + r() * 0.5, q = r(), lx = (r() - 0.5) * 0.35, lz = (r() - 0.5) * 0.35; tri([x - Math.cos(t) * w, 0, z - Math.sin(t) * w, 0, q], [x + Math.cos(t) * w, 0, z + Math.sin(t) * w, 0, q], [x + lx, h, z + lz, 1, q]); } });
     const daisy = make(tri => { blade(tri, 0, 0, 0.4, 0.008, 0.9, 0.04); blade(tri, 0.02, 0, 2, 0.02, 0.4, 0.2); for (let i = 0; i < 8; i++) { const a = i / 8 * 6.283, q = 0.26, w = 0.30, y = 0.9; tri([0, y, 0, 1, 1.05], [Math.cos(a - w) * q * 0.8, y + 0.06, Math.sin(a - w) * q * 0.8, 1, 1.5], [Math.cos(a) * q, y + 0.03, Math.sin(a) * q, 1, 1.7]); tri([0, y, 0, 1, 1.05], [Math.cos(a) * q, y + 0.03, Math.sin(a) * q, 1, 1.7], [Math.cos(a + w) * q * 0.8, y + 0.06, Math.sin(a + w) * q * 0.8, 1, 1.5]); const b = a + 0.39; tri([0, y + 0.10, 0, 1, 3], [Math.cos(a) * 0.075, y + 0.06, Math.sin(a) * 0.075, 1, 3], [Math.cos(b * 1) * 0.075, y + 0.06, Math.sin(b) * 0.075, 1, 3]); } });
     const plant = (key, color) => extend(new THREE.MeshLambertMaterial({ side: THREE.DoubleSide }), { key, uniforms: { uWho: this.uWho }, vPars: 'attribute float aT; attribute float aTone; varying float vT; varying float vTone; varying vec3 vAt;' + WIND, vMain: 'vT = aT; vTone = aTone; vec3 at = instanceMatrix[3].xyz; vAt = at; transformed += mine(instanceMatrix, blow(at, aT, ' + (key === 'lav' ? '1.3' : '1.') + '));', fPars: 'varying float vT; varying float vTone; varying vec3 vAt;', bump: up, color });
-    const grassM = plant('tuft', `vec3 tip = diffuseColor.rgb; diffuseColor.rgb = mix(tip * vec3(.42, .52, .40), tip * vec3(1.18, 1.14, .95), vT) * (.86 + .28 * vTone);`);
-    const lavM = plant('lav', `diffuseColor.rgb = vTone < .5 ? mix(${glsl('#4b7a3c')}, ${glsl('#7ba65a')}, vT) : mix(${glsl('#6a4bc4')}, ${glsl('#c3a8f6')}, clamp(vTone - 1., 0., 1.)) * diffuseColor.rgb;`), daisyM = plant('daisy', `vec3 petal = diffuseColor.rgb; diffuseColor.rgb = vTone < .5 ? mix(${glsl('#3f7a30')}, ${glsl('#7fae4a')}, vT) : vTone > 2.5 ? ${glsl('#f4b52e')} : petal * mix(.72, 1.05, clamp((vTone - 1.) * 1.4, 0., 1.));`);
-    this.patches = []; const lay = (geo, mat, spots, cell, far) => { const cells = new Map(); for (const s of spots) { const k = Math.floor(s[0] / cell) + ',' + Math.floor(s[1] / cell); (cells.get(k) || cells.set(k, []).get(k)).push(s); } for (const list of cells.values()) { list.sort(() => r() - 0.5); const m = new THREE.InstancedMesh(geo, mat, list.length); list.forEach(([x, z, w, h, col], i) => { m.setMatrixAt(i, M.compose(P.set(x, groundHeight(x, z) - 0.01, z), Q.setFromAxisAngle(Y, r() * 6.283), S.set(w, h, w))); m.setColorAt(i, col); }); m.receiveShadow = true; m.computeBoundingSphere(); this.scene.add(m); this.patches.push({ m, all: list.length, far, at: m.boundingSphere.center.clone() }); } };
+    const grassM = plant('tuft', `
+      vec3 leaf = diffuseColor.rgb;
+      vec3 sun = mix(leaf, vec3(1., .91, .42), .16 * vTone);
+      diffuseColor.rgb = mix(leaf * vec3(.36, .51, .46), sun * vec3(1.13, 1.10, .96), vT) * (.88 + .24 * vTone);`);
+    const lavM = plant('lav', `
+      vec3 stem = mix(${glsl('#427246')}, ${glsl('#92bb5d')}, vT);
+      float bud = clamp(vTone - 1., 0., 1.);
+      vec3 petal = mix(${glsl('#553099')}, ${glsl('#9968df')}, bud);
+      petal = mix(petal, ${glsl('#f4cef9')}, bud * bud * bud);
+      diffuseColor.rgb = vTone < .5 ? stem : petal * diffuseColor.rgb;`);
+    const daisyM = plant('daisy', `vec3 petal = diffuseColor.rgb; diffuseColor.rgb = vTone < .5 ? mix(${glsl('#3f7a30')}, ${glsl('#7fae4a')}, vT) : vTone > 2.5 ? ${glsl('#f4b52e')} : petal * mix(.72, 1.05, clamp((vTone - 1.) * 1.4, 0., 1.));`);
+    this.patches = []; const lay = (geo, mat, spots, cell, far, lite = null) => { const cells = new Map(); for (const s of spots) { const k = Math.floor(s[0] / cell) + ',' + Math.floor(s[1] / cell); (cells.get(k) || cells.set(k, []).get(k)).push(s); } for (const list of cells.values()) { list.sort(() => r() - 0.5); const m = new THREE.InstancedMesh(geo, mat, list.length); list.forEach(([x, z, w, h, col], i) => { m.setMatrixAt(i, M.compose(P.set(x, groundHeight(x, z) - 0.01, z), Q.setFromAxisAngle(Y, r() * 6.283), S.set(w, h, w))); m.setColorAt(i, col); }); m.receiveShadow = true; m.computeBoundingSphere(); this.scene.add(m); this.patches.push({ m, geo, lite, all: list.length, far, at: m.boundingSphere.center.clone() }); } };
     const g1 = C('#6faa3e'), g2 = C('#a6cf56'), g3 = C('#d3d46c'), g4 = C('#4f9a4a'), tint = (x, z) => { const n = fbm(x * 0.22, z * 0.22, 3), c = g1.clone().lerp(g2, step(0.3, 0.7, n)); return c.lerp(g3, step(0.58, 0.75, noise(x * 0.35 + 9, z * 0.35)) * 0.6).lerp(g4, step(0.62, 0.8, noise(x * 0.18 + 30, z * 0.18 + 5)) * 0.6); };
     const grass = [], laven = [], flower = [], outer = [], lavOut = [];
     const E = PLAY_R + 2.4; for (let z = MIDDLE.z - E; z < MIDDLE.z + E; z += 0.235) for (let x = MIDDLE.x - E; x < MIDDLE.x + E; x += 0.235) { const X = x + (r() - 0.5) * 0.23, Z = z + (r() - 0.5) * 0.23, d = Math.hypot(X - MIDDLE.x, Z - MIDDLE.z); if (d > E || banks(X, Z) > (noise(X * 2, Z * 2) - 0.5) * 0.35 || path(X, Z) > 0.25 + r() * 0.5) continue; const l = lavender(X, Z); if (r() < l * 0.85) { if (r() < 0.55) laven.push([X, Z, 0.9 + r() * 0.35, 0.40 + r() * 0.17, C('#ffffff').multiplyScalar(0.85 + r() * 0.3)]); continue; } const h = 0.15 + r() * 0.08 + noise(X * 0.5, Z * 0.5) * 0.09; grass.push([X, Z, 0.95 + r() * 0.35, h, tint(X, Z)]); }
     for (let i = 0; i < 9000 && flower.length < 640; i++) { const a = r() * 6.283, d = Math.sqrt(r()) * E, x = MIDDLE.x + Math.cos(a) * d, z = MIDDLE.z + Math.sin(a) * d; if (banks(x, z) > -0.15 || path(x, z) > 0.2 || noise(x * 0.55 + 50, z * 0.55) < 0.56) continue; const s = 0.26 + r() * 0.12; flower.push([x, z, s, 0.26 + r() * 0.14, C(['#ffffff', '#fff6e0', '#ffe27a', '#ff9db4', '#ff8068', '#bcd0ff'][noise(x * 0.4, z * 0.4 + 70) * 7.5 % 6 | 0])]); }
     for (let i = 0; i < 9500; i++) { const a = r() * 6.283, d = PLAY_R + 2.2 + (r() ** 1.35) * 24, x = MIDDLE.x + Math.cos(a) * d, z = MIDDLE.z + Math.sin(a) * d, s = 1.5 + (d - 16) * 0.05; if (edge(x, z) < 2.2) continue; if (fbm(x * 0.13 + 3, z * 0.13 + 8, 3) > 0.6) lavOut.push([x, z, s * 1.1, 0.5 + r() * 0.2, C('#ffffff')]); else outer.push([x, z, s * 1.25, 0.30 + r() * 0.16, tint(x, z)]); }
-    lay(tuft, grassM, grass, 6.9, 26); lay(tuftFar, grassM, outer, 21, 60); lay(lav, lavM, laven, 12, 26); lay(lavFar, lavM, lavOut, 21, 60); lay(daisy, daisyM, flower, 17, 30);
+    lay(tuft, grassM, grass, 6.9, 26, tuftLite); lay(tuftFar, grassM, outer, 21, 60); lay(lav, lavM, laven, 12, 26, lavLite); lay(lavFar, lavM, lavOut, 21, 60); lay(daisy, daisyM, flower, 17, 30);
     // the flower field: short grass and nothing else, so that hers show
     const q = seeded(77), lawn = [], wild = []; for (let z = FIELD.z - FIELD.r - 3; z < FIELD.z + FIELD.r + 3; z += 0.235) for (let x = MIDDLE.x; x < FIELD.x + FIELD.r + 3; x += 0.235) { const X = x + (q() - 0.5) * 0.23, Z = z + (q() - 0.5) * 0.23, e = edge(X, Z), big = 0.95 + q() * 0.35, h = q(); if (e > 2.4 || Math.hypot(X - MIDDLE.x, Z - MIDDLE.z) <= E || path(X, Z) > 0.4) continue; lawn.push([X, Z, big, 0.12 + h * 0.07 + 0.12 * step(-0.6, 1.4, e), tint(X, Z)]); }
     for (let i = 0; i < 2600; i++) { const a = q() * 6.283, d = FIELD.r + 2.2 + q() ** 1.35 * 20, x = FIELD.x + Math.cos(a) * d, z = FIELD.z + Math.sin(a) * d, s = 1.5 + d * 0.04; if (edge(x, z) > 2.2) wild.push([x, z, s * 1.25, 0.30 + q() * 0.16, tint(x, z)]); }
-    lay(tuft, grassM, lawn, 6.9, 26); lay(tuftFar, grassM, wild, 21, 60); this.lush = 1;
+    lay(tuft, grassM, lawn, 6.9, 26, tuftLite); lay(tuftFar, grassM, wild, 21, 60); this.lush = 1;
   }
 
   stones() {
@@ -308,7 +370,18 @@ export class Painted extends Look {
     if (this.cave.on) { this.camera.position.copy(cam.pos); this.camera.lookAt(cam.at); this.camera.updateMatrixWorld(); for (const m of this.parts) m.visible = true; this.cave.draw(dt); return super.draw(dt, cam); }
     this.cave.setCrown(this.sim.time);
     const p = this.sim.p, t = this.sim.time; this.uWho.value.set(p.x, p.y, p.z);
-    this.flowers.draw(); for (const q of this.patches) { const d = Math.hypot(q.at.x - cam.pos.x, q.at.z - cam.pos.z); q.m.count = Math.ceil(q.all * this.lush * clamp(1.25 - d / q.far, 0.3, 1)); }
+    this.flowers.draw();
+    for (const q of this.patches) {
+      const d = Math.hypot(q.at.x - cam.pos.x, q.at.z - cam.pos.z);
+      q.m.count = Math.ceil(q.all * this.lush * clamp(1.25 - d / q.far, 0.3, 1));
+      if (q.lite) {
+        // Use the nearest edge of the patch. A one-metre deadband prevents
+        // the geometry flipping back and forth as the camera follows a step.
+        const edge = d - q.m.boundingSphere.radius;
+        if (edge > 6.5) q.m.geometry = q.lite;
+        else if (edge < 5.5) q.m.geometry = q.geo;
+      }
+    }
     for (const b of this.balloons) { const { y, x, n } = b.userData; b.position.y = y + Math.sin(t * 0.25 + n * 2) * 0.7; b.position.x = x + Math.sin(t * 0.03 + n) * 5; b.rotation.y = t * 0.03 + n; }
     const hidden = this.sim.cannon && this.sim.cannon.phase === 'up'; for (const m of this.parts) m.visible = !hidden;
     if (this.sim.cannon && /aim|fuse/.test(this.sim.cannon.phase)) for (const n of ['leg', 'shin', 'foot']) for (const k of 'LR') this.parts[PART[n + k]].visible = false;      // they are inside the chimney, which is narrower than she is
