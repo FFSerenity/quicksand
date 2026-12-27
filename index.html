@@ -16,6 +16,7 @@
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 html,body{margin:0;width:100%;height:100%;overflow:hidden;position:fixed;inset:0;background:#74ad47;transition:background-color .4s;touch-action:none;overscroll-behavior:none;font-family:ui-rounded,"SF Pro Rounded","Nunito","Segoe UI",system-ui,sans-serif}
 #c,#touch{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+#wait{position:fixed;inset:0;display:flex;gap:14px;align-items:center;justify-content:center;pointer-events:none;transition:opacity .3s}#wait i{width:14px;height:14px;border-radius:50%;background:#fff;opacity:.35;animation:wait 1.2s ease-in-out infinite}#wait i:nth-child(2){animation-delay:.2s}#wait i:nth-child(3){animation-delay:.4s}.ready #wait{opacity:0}.ready #wait i{animation:none}@keyframes wait{40%{opacity:1}}
 #c{opacity:0;transition:opacity .5s}.ready #c{opacity:1}
 #stick{position:fixed;left:calc(max(28px,env(safe-area-inset-left)) + 2vmin);bottom:calc(max(28px,env(safe-area-inset-bottom)) + 2vmin);border-radius:50%;pointer-events:none;background:rgba(255,255,255,.14);border:2px solid rgba(255,255,255,.5);opacity:.55;transition:opacity .2s;display:grid;place-items:center}
 #stick.on{opacity:1;bottom:auto}
@@ -35,11 +36,12 @@ button:focus-visible{outline:3px solid #ffd678;outline-offset:3px}
 </head>
 <body>
 <canvas id="c"></canvas>
+<div id="wait" aria-hidden="true"><i></i><i></i><i></i></div>
 <div id="touch"></div>
 <div id="stick"><div id="knob"></div></div>
 <button id="jump" aria-label="Jump"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13l7-8 7 8M12 5.5V20"/></svg></button>
 <button id="sound" aria-label="Sound"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5v5h3.5L12 19V5L7.500 9.500z" fill="currentColor"/><path class="w" d="M15.500 9a4.200 4.200 0 0 1 0 6M18 6.500a7.800 7.800 0 0 1 0 11"/><path class="x" d="M16 9.500l5 5M21 9.500l-5 5"/></svg></button>
 <div id="tune" hidden></div>
-<script>/* ?new shows the storybook look that is being tried out */ document.write('<script src="' + (/[?&]new\b/.test(location.search) ? 'painted.js?v=a81b4e29e3' : 'game.js?v=023259cecd') + '"><\/script>')</script>
+<script>/* ?old shows the first look, made of blocks */ document.write('<script src="' + (/[?&]old\b/.test(location.search) ? 'game.js?v=023259cecd' : 'painted.js?v=a81b4e29e3') + '"><\/script>')</script>
 </body>
 </html>
