@@ -1,5 +1,5 @@
 // Offline support: always try the network first (so updates arrive), fall back to the cached copy.
-const CACHE = 'quicksand-v11';
+const CACHE = 'quicksand-v12';
 const FILES = ['./', './index.html', './painted.js', './manifest.webmanifest', './assets/steamhouse.glb', './assets/alpine.webp', './assets/ledges.webp', './icon-180.png', './icon-192.png', './icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES))); self.skipWaiting(); });
 self.addEventListener('activate', e => {

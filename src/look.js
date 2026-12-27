@@ -1,6 +1,6 @@
 // Everything you see. It only reads the game (sim.js); nothing here changes the rules.
 import * as THREE from 'three';
-import { HONEY, SAND, PITS, POOL, MIDDLE, PLAY_R, TREES, ROCKS, COMBS, HUES, beeAt, pitAt, sandInside, poolInside, groundHeight } from './world.js';
+import { HONEY, SAND, PITS, POOL, MIDDLE, PLAY_R, FIELD, TREES, ROCKS, COMBS, HUES, beeAt, pitAt, sandInside, poolInside, groundHeight } from './world.js';
 import { BODY_H } from './config.js';
 import { PARTS, PART, FACES, ATLAS } from './body.js';
 import { seeded } from './sim.js';
@@ -109,14 +109,15 @@ export class Look {
   ground() {
     // how far inside the edge of a pool the ground dips under its surface
     const shore = p => { let t = 0.1; for (let i = 0; i < 6; i++) t -= (t * t * (3 - 2 * t) + p.y / p.depth) / (6 * t - 6 * t * t); return t * 0.55; };
-    const N = this.fineness || 236, half = PLAY_R + 2.8, d = half * 2 / N, pos = [], honey = [], sand = [], pool = [], idx = [];
-    for (let j = 0; j <= N; j++) for (let i = 0; i <= N; i++) {
-      let x = MIDDLE.x - half + i * d, z = MIDDLE.z - half + j * d;
+    const N = this.fineness || 236, half = PLAY_R + 2.8, d = half * 2 / N, pos = [], honey = [], sand = [], pool = [], idx = [], xs = [];
+    for (let x = MIDDLE.x - half; x < (FIELD ? FIELD.x + FIELD.r + 2.8 : MIDDLE.x + half + d / 2); x += FIELD && x > 20.8 ? 0.5 : d) xs.push(x);      // the flower field is flat: wide columns will do there
+    const X = xs.length - 1; for (let j = 0; j <= N; j++) for (let i = 0; i <= X; i++) {
+      let x = xs[i], z = MIDDLE.z - half + j * d;
       // dots that lie almost on the edge of a pit are moved exactly onto it, so the bank is a curve and not a zigzag
       for (const p of PITS) { const q = p.inside(x, z) - shore(p); if (Math.abs(q) < d * 0.74) { const l = Math.hypot(x - p.x, z - p.z), k = (l + q) / l; x = p.x + (x - p.x) * k; z = p.z + (z - p.z) * k; } }
       const a = HONEY.inside(x, z), b = sandInside(x, z), c = poolInside(x, z); pos.push(x, a > 0 || b > 0 || c > 0 ? groundHeight(x, z) : this.height(x, z), z); honey.push(a); sand.push(b); pool.push(c);
     }
-    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const a = j * (N + 1) + i, b = a + N + 1; idx.push(a, b, a + 1, b, b + 1, a + 1); }
+    for (let j = 0; j < N; j++) for (let i = 0; i < X; i++) { const a = j * (X + 1) + i, b = a + X + 1; idx.push(a, b, a + 1, b, b + 1, a + 1); }
     const g = new THREE.BufferGeometry(); for (const [n, a, k] of [['position', pos, 3], ['aHoney', honey, 1], ['aSand', sand, 1], ['aPool', pool, 1]]) g.setAttribute(n, new THREE.Float32BufferAttribute(a, k)); g.setIndex(idx); g.computeVertexNormals();
     const mat = this.groundMat = extend(new THREE.MeshStandardMaterial({ roughness: 0.95 }), { key: 'ground',
       vPars: 'attribute float aHoney; attribute float aSand; attribute float aPool; varying vec3 vIn; varying vec3 vW;' + this.groundMore[0], vMain: 'vIn = vec3(aHoney, aSand, aPool); vW = (modelMatrix * vec4(position, 1.)).xyz;' + this.groundMore[1],
