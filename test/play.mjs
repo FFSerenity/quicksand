@@ -4,7 +4,7 @@ import { spawn } from 'child_process';
 import { availableParallelism } from 'os';
 import { Sim, seeded } from '../src/sim.js';
 import { BODY_H } from '../src/config.js';
-import { HONEY, SAND, PITS, POOL, MIDDLE, PLAY_R, SPAWN, pitAt, poolInside, groundHeight } from '../src/world.js';
+import { HONEY, SAND, PITS, POOL, HOUSE, MIDDLE, PLAY_R, SPAWN, pitAt, poolInside, groundHeight } from '../src/world.js';
 import { PART, SHOULDER } from '../src/body.js';
 
 let bad = 0; const ok = (c, m) => { console.log((c ? '  ok   ' : '  FAIL ') + m); if (!c) bad++; };
@@ -125,16 +125,32 @@ console.log('8. Sand slides, honey levels out');
   for (const pit of PITS) { const b = new Bot({ at: { x: pit.x, z: pit.z, y: 1.3, grounded: false } }), F = b.s.goo[pit.kind]; let deep = 0; b.run(1, { until: () => { deep = Math.min(deep, Math.min(...F.h)); return false; } }); Object.assign(b.s.p, { x: SPAWN.x, z: SPAWN.z, y: 0, vy: 0 }); b.run(0.7); const s1 = steepest(F); b.run(25); const left = Math.max(...F.h.map(Math.abs)); ok(deep < -0.12, `${pit.kind}: landing in it leaves a dent (${f(deep)} m)`); if (pit.kind === 'sand') ok(s1 < 0.68, `whose sides are no steeper than sand can stand (${f(s1)})`); ok(left < 0.003, `and after 25 s it is level again (${f(left, 4)} m)`); if (F.busy > 0) b.run(F.busy + 0.1); const t0 = performance.now(); b.run(2); console.log(`       quiet pool: ${f((performance.now() - t0) / 120, 2)} ms a frame`); }
 };
 
+if (HOUSE) JOBS['10'] = () => {
+console.log('10. The cannon in the steam house');
+  const go = [HOUSE.hatch.x, HOUSE.hatch.z], from = { x: HOUSE.hatch.x + 2, z: HOUSE.hatch.z + 1.5 }, gun = s => s.cannon && s.cannon.phase;
+  for (const q of [...PITS, POOL]) {
+    const b = new Bot({ at: from }), M = HOUSE.mouth, look = Math.atan2(q.x - M.x, q.z - M.z) + 0.2, name = q.kind || 'water'; const tIn = b.run(5, { go, until: s => gun(s) === 'in' }); let t = 0, top = 0;
+    while (t < 12 && !(b.count('boom') && !b.s.cannon)) { b.step({ look, jump: gun(b.s) === 'aim' && b.s.cannon.t > 1 }); top = Math.max(top, b.s.p.y); t += b.dt; } b.run(1.2);
+    ok(tIn !== null && b.count('boom') === 1, `${name}: in at the hatch, out of the chimney, ${f(t, 1)} s in all, ${f(top, 1)} m up`); const p = b.s.p, deep = p.goo || p.water;
+    ok((q.kind ? p.kind === q.kind : p.water > 0) && q.inside(p.x, p.z) > 2, `and she lands in the ${name}, ${f(Math.hypot(p.x - q.x, p.z - q.z))} m from its middle`); if (q.kind) ok(deep > 0.8 && deep < BODY_H - 0.1, `${f(deep)} m deep: well in, but her head is out`);
+    if (q.kind) ok(b.run(30, { tap: 0.4, until: () => b.count('pop') > 0 }) !== null, 'and she can get out again');
+  }
+  { const b = new Bot({ at: from }); b.run(5, { go, until: s => gun(s) === 'aim' }); const t = b.run(20, { until: () => b.count('boom') > 0 }); ok(t !== null && t > 8 && t < 12, `if nobody presses anything it goes off by itself after ${f(t ?? -1, 1)} s`); b.run(5); ok(!b.s.cannon, 'and that is over, too, by itself'); }
+  { const b = new Bot({ at: from }); let t = 0; while (t < 3) { b.step({ jump: true, held: true, x: 0, z: 0 }); t += b.dt; } Object.assign(b.s.p, { x: go[0], z: go[1], y: 0, vy: 0, grounded: true }); t = 0; let early = false; while (t < 2.2) { b.step({ jump: true, held: true }); if (b.count('boom') && t < 1.9) early = true; t += b.dt; } ok(!early, 'hammering on the button does not fire it before she has looked out'); }
+  { let hit = 0; for (let i = 0; i < 24; i++) { const a = i / 24 * 6.283, b = new Bot({ at: { x: HOUSE.x + Math.sin(a) * 5.4, z: HOUSE.z + Math.cos(a) * 5.4 } }); if (Math.hypot(b.s.p.x - MIDDLE.x, b.s.p.z - MIDDLE.z) > PLAY_R) continue; b.run(4, { go: [HOUSE.x, HOUSE.z], until: s => !!s.cannon }); if (!b.s.cannon && HOUSE.walls.some(w => Math.hypot(b.s.p.x - w.x, b.s.p.z - w.z) < w.r)) hit++; } ok(hit === 0, 'she cannot walk into the house from any side'); }
+};
+
 // one job per game; every other child hardly ever jumps, so she gets to the bottom too
-const GAMES = 8, MUST = ['drip', 'trickle', 'plunge', 'heave', 'pop', 'burp', 'splash', 'stroke', 'jump', 'land', 'step', 'wade', 'out', 'bubble', 'clean'];
+const GAMES = 8, MUST = ['drip', 'trickle', 'plunge', 'heave', 'pop', 'burp', 'splash', 'stroke', 'jump', 'land', 'step', 'wade', 'out', 'bubble', 'clean', ...(HOUSE ? ['suck', 'rumble', 'peek', 'fuse', 'boom'] : [])];
 for (let g = 0; g < GAMES; g++) JOBS['9.' + (g + 1)] = () => {
   console.log(`9.${g + 1} A small child mashing everything for 5 minutes${g % 2 ? ', hardly ever jumping' : ''}`);
   let worst = 0, nan = false, outside = false, under = false, stuck = 0;
   const b = new Bot({ seed: g + 1 }), r = seeded(g * 99 + 5), p = b.s.p; let dir = 0, move = 1, hold = false, lx = p.x, lz = p.z, still = 0;
   for (let i = 0; i < 60 * 300; i++) {
-    if (r() < 0.02) { const to = [HONEY, SAND, POOL][r() * 3 | 0]; dir = r() < 0.5 ? r() * 6.28 : Math.atan2(to.x - p.x, to.z - p.z); } if (r() < 0.01) move = r() < 0.3 ? 0 : 1; if (!(g % 2) && r() < 0.004) hold = !hold;
-    b.step({ x: Math.sin(dir) * move, z: Math.cos(dir) * move, jump: r() < (g % 2 ? 0.002 : 0.05), held: hold });
+    if (r() < 0.02) { const to = [HONEY, SAND, POOL, ...(HOUSE ? [HOUSE.hatch] : [])][r() * (HOUSE ? 4 : 3) | 0]; dir = r() < 0.5 ? r() * 6.28 : Math.atan2(to.x - p.x, to.z - p.z); } if (r() < 0.01) move = r() < 0.3 ? 0 : 1; if (!(g % 2) && r() < 0.004) hold = !hold;
+    b.step({ x: Math.sin(dir) * move, z: Math.cos(dir) * move, jump: r() < (g % 2 ? 0.002 : 0.05), held: hold, look: dir });
     if (![p.x, p.y, p.z, p.vx, p.vy, p.vz, p.yaw, b.s.goo.honey.sample(p.x, p.z), b.s.goo.sand.sample(p.x, p.z), b.s.water.sample(p.x, p.z), b.s.coat.honey[7], b.s.murkHoney].every(Number.isFinite)) { nan = true; break; }
+    if (b.s.cannon) { still = 0; continue; }
     if (Math.hypot(p.x - MIDDLE.x, p.z - MIDDLE.z) > PLAY_R + 0.3) outside = true;
     if (!p.spit && p.y < groundHeight(p.x, p.z) - 0.02) { under = true; worst = Math.min(worst, p.y - groundHeight(p.x, p.z)); }
     if (Math.hypot(p.x - lx, p.z - lz) > 0.6) { lx = p.x; lz = p.z; still = 0; } else if (++still > stuck) stuck = still;

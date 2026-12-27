@@ -30,10 +30,8 @@ const DOLL = [
   { name: 'armR', parent: 0, pivot: [-0.2, 0.47, 0], at: [-0.015, -0.19, 0], size: [0.17, 0.46, 0.17], round: 0.084, shape: arm },
   { name: 'legL', parent: -1, pivot: [0.12, 0.5, 0], at: [0, -0.25, 0], size: [0.19, 0.5, 0.2], round: 0.085, shape: leg },
   { name: 'legR', parent: -1, pivot: [-0.12, 0.5, 0], at: [0, -0.25, 0], size: [0.19, 0.5, 0.2], round: 0.085, shape: leg },
-  // the hair is a bigger ball over the head, with its front pushed in where the face looks out: that edge is her fringe
-  { name: 'hair', parent: 1, pivot: [0, 0, 0], at: [0, 0.41, -0.035], size: [0.775, 0.70, 0.74], round: 0.31, shape: p => {
-    const [x, y, z] = p, line = 0.02 + 0.05 * Math.cos(x * 13 + 0.9) - 0.022 * Math.cos(x * 33) - bump01(0.19, 0.30, Math.abs(x)) * 0.34, open = bump01(line + 0.015, line - 0.03, y) * bump01(0.04, 0.2, z);
-    p[2] = z + (0.02 - z) * open; p[0] = x * (1 - 0.18 * open); const curl = bump01(-0.12, -0.34, y); p[0] *= 1 - 0.1 * curl; p[2] = p[2] * (1 - 0.06 * curl); } },
+  // the hair is a bigger ball over the head; the opening for her face, with the line of the fringe, is cut out when it is drawn (painted.js)
+  { name: 'hair', parent: 1, pivot: [0, 0, 0], at: [0, 0.41, -0.035], size: [0.775, 0.70, 0.74], round: 0.31, shape: p => { const curl = bump01(-0.12, -0.34, p[1]); p[0] *= 1 - 0.1 * curl; p[2] *= 1 - 0.06 * curl; } },
   { name: 'hairBack', parent: 1, pivot: [0, 0, 0], at: [0, 0.2, -0.16], size: [0.58, 0.36, 0.38], round: 0.17, shape: p => { const k = 1 - 0.25 * bump01(0, -0.18, p[1]); p[0] *= k; } },
   // two pigtails: you see her from behind most of the time, and there they show
   { name: 'tail', parent: 1, pivot: [0.33, 0.45, -0.10], at: [0.055, -0.2, 0], size: [0.27, 0.54, 0.25], round: 0.115, shape: pigtail(1) },
@@ -212,7 +210,8 @@ export class Pose {
     }
     const sy = 1 + this.stretch, sx = 1 - this.stretch * 0.45, wrig = stuck ? Math.sin(t * 9) * (0.02 + 0.09 * this.push + 0.03 * this.stride) : 0;
     const s = Math.sin(this.phase), c = Math.cos(this.phase), breathe = Math.sin(t * 2.2) * 0.012;
-    place(this.root, null, b.x, b.y, b.z, (stuck ? 0.03 : 0.09) * this.stride + (b.spit ? Math.sin(t * 9) * 0.3 : 0), b.yaw, wrig, _s.set(sx, sy, sx));
+    const tilt = b.tilt || 0, back = Math.sin(tilt) * 0.9;      // flying: she turns about her middle, not her feet
+    place(this.root, null, b.x - Math.sin(b.yaw) * back, b.y + 0.9 * (1 - Math.cos(tilt)), b.z - Math.cos(b.yaw) * back, tilt + (stuck ? 0.03 : 0.09) * this.stride + (b.spit ? Math.sin(t * 9) * (tilt ? 0.08 : 0.3) : 0), b.yaw, wrig, _s.set(sx, sy, sx));
     const P = this.pivots, set = (name, rx, ry, rz) => { const i = PART[name], d = PARTS[i]; place(P[i], d.parent < 0 ? this.root : P[d.parent], ...d.pivot, rx, ry, rz); };
     set('torso', breathe + this.swim * 0.12 * this.stride, wrig * 1.5, 0);
     set('head', -0.3 * this.deep - this.swim * 0.1 - breathe + (this.air * clamp(-b.vy * 0.03, -0.15, 0.25)), Math.sin(t * 0.7) * 0.12 * (1 - this.stride), wrig * -1.2);

@@ -251,6 +251,7 @@ export class Look {
 
   // ---- the character ----
   get glow() { return ''; }
+  get cut() { return ['', '', '', '']; }         // pieces for the shader that cut the face out of the hair
   // the picture of her clothes and face
   skin() {
     const W = ATLAS.w, H = ATLAS.h, px = this.skinPx = new Uint8Array(W * H * 4), rnd = seeded(3);
@@ -268,10 +269,10 @@ export class Look {
   girl() {
     const W = ATLAS.w, H = ATLAS.h, map = this.skin(), coat = this.coatTex = new THREE.DataTexture(this.sim.coat.pixels, W, H); coat.magFilter = coat.minFilter = THREE.LinearFilter; coat.needsUpdate = true;
     const mat = extend(new THREE.MeshStandardMaterial({ map, roughness: 0.72, envMap: this.shine, envMapIntensity: 0.6 }), { key: 'girl', uniforms: { uCoat: { value: coat } },
-      vPars: 'uniform sampler2D uCoat; uniform sampler2D uNoise; attribute vec2 aCoat; varying vec2 vCoat; varying vec3 vW;',
-      vMain: `vCoat = aCoat; { vec4 s = texture2D(uCoat, aCoat); vec2 q = aCoat * vec2(${f2(W * 0.04)}, ${f2(H * 0.04)}); transformed += objectNormal * (smoothstep(.15, .85, s.r) * (.006 + .034 * smoothstep(.25, .8, texture2D(uNoise, q * .9).r)) + s.b * .034); } vW = (modelMatrix * vec4(transformed, 1.)).xyz;`,
-      fPars: 'uniform sampler2D uCoat; varying vec2 vCoat; varying vec3 vW; float gCov; float gWetS; float gGr; float gHon; float gH;' + SANDY + HGLSL,
-      color: `
+      vPars: this.cut[0] + 'uniform sampler2D uCoat; uniform sampler2D uNoise; attribute vec2 aCoat; varying vec2 vCoat; varying vec3 vW;',
+      vMain: `${this.cut[1]}vCoat = aCoat; { vec4 s = texture2D(uCoat, aCoat); vec2 q = aCoat * vec2(${f2(W * 0.04)}, ${f2(H * 0.04)}); transformed += objectNormal * (smoothstep(.15, .85, s.r) * (.006 + .034 * smoothstep(.25, .8, texture2D(uNoise, q * .9).r)) + s.b * .034); } vW = (modelMatrix * vec4(transformed, 1.)).xyz;`,
+      fPars: this.cut[2] + 'uniform sampler2D uCoat; varying vec2 vCoat; varying vec3 vW; float gCov; float gWetS; float gGr; float gHon; float gH;' + SANDY + HGLSL,
+      color: `${this.cut[3]}
         vec2 nu = vCoat * vec2(${f2(W * 0.04)}, ${f2(H * 0.04)}); vec4 m = texture2D(uCoat, vCoat), g1 = texture2D(uNoise, nu * .62), g3 = texture2D(uNoise, nu * 1.7); grains(nu * 1.7 + .5);
         float open = step(.5, diffuseColor.a); diffuseColor.a = 1.; gWetS = m.g;                // open eyes stay clear
         gCov = smoothstep(-.03, .05, m.r - .2 - (g1.g - .5) * .55 - (gG.b - .5) * .30) * smoothstep(.04, .16, m.r) * open; gGr = gG.r * .6 + gG2.r * .4;

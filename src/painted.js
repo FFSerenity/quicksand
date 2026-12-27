@@ -2,9 +2,10 @@
 // It keeps the pools, the splashes and the coat from Look and replaces the world around them.
 import * as THREE from 'three';
 import { Look, C, glsl, f2, extend, uTime } from './look.js';
-import { HONEY, SAND, POOL, MIDDLE, PLAY_R, TREES, ROCKS, COMBS, SPAWN, poolInside, groundHeight } from './world.js';
+import { HONEY, SAND, POOL, HOUSE, MIDDLE, PLAY_R, TREES, ROCKS, COMBS, SPAWN, poolInside, groundHeight } from './world.js';
 import { PARTS, PART, FACES, ATLAS, skinAt } from './body.js';
 import { seeded } from './sim.js';
+import { SteamHouse } from './steamhouse.js';
 
 const lerp = (a, b, t) => a + (b - a) * t, clamp = (v, a, b) => Math.min(b, Math.max(a, v)), step = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 const HAZE = '#bfdcea';
@@ -16,7 +17,7 @@ const fbm = (x, y, n = 4) => { let s = 0, w = 0.5, t = 0; for (let k = 0; k < n;
 // The trodden path from where she starts, between the pools, to the water. 1 in the middle of it.
 const WAY = [[5.6, 19], [5.0, 12.5], [5.4, 7], [5.75, 2.5], [5.5, -1.5], [5.3, -5]];
 const path = (x, z) => { let m = 9; for (let i = 1; i < WAY.length; i++) { const [ax, az] = WAY[i - 1], [bx, bz] = WAY[i], dx = bx - ax, dz = bz - az, t = clamp(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz), 0, 1); m = Math.min(m, Math.hypot(x - ax - dx * t, z - az - dz * t)); } return step(0.95, 0.35, m + (noise(x * 1.3, z * 1.3) - 0.5) * 0.55); };
-const banks = (x, z) => Math.max(HONEY.inside(x, z) + 1.1, SAND.inside(x, z) + 1.35, poolInside(x, z) + 0.75);      // > 0: on somebody's bank, nothing grows
+const banks = (x, z) => Math.max(HONEY.inside(x, z) + 1.1, SAND.inside(x, z) + 1.35, poolInside(x, z) + 0.75, 1.25 - Math.hypot(x - HOUSE.hatch.x, z - HOUSE.hatch.z), ...HOUSE.walls.map(w => w.r + 0.12 - Math.hypot(x - w.x, z - w.z)));      // > 0: on somebody's bank or under the house, nothing grows
 const lavender = (x, z) => step(0.56, 0.66, fbm(x * 0.13 + 3, z * 0.13 + 8, 3)) * step(-1.1, -2.2, Math.max(HONEY.inside(x, z), SAND.inside(x, z), poolInside(x, z))) * (1 - path(x, z));
 
 // plants all sway in the same wind and lean away from her
@@ -34,6 +35,9 @@ export class Painted extends Look {
         vec3 grass = mix(${glsl('#4c8a34')}, ${glsl('#7fb044')}, smoothstep(.3, .7, nA.r)); grass = mix(grass, ${glsl('#a5b84e')}, smoothstep(.55, .75, nA.a) * .5); grass *= .82 + .36 * nB.g;
         float way = smoothstep(.25, .75, vWay + (nB.r - .5) * .5); grass = mix(grass, mix(${glsl('#b98d5c')}, ${glsl('#dcb987')}, nB.g) * (.85 + .3 * nC.r), way);`; }
   height(x, z) { return Math.hypot(x - MIDDLE.x, z - MIDDLE.z) > PLAY_R + 0.4 ? groundHeight(x, z) : 0; }
+
+  constructor(canvas, sim) { super(canvas, sim); this.steam = new SteamHouse(this); }
+  happened(e) { super.happened(e); if (this.steam) this.steam.happened(e); }
 
   // ---- the sky ----
   sky() {
@@ -191,6 +195,11 @@ export class Painted extends Look {
 
   // ---- the girl ----
   get glow() { return 'float rim = pow(1. - clamp(dot(normal, normalize(vViewPosition)), 0., 1.), 3.); outgoingLight += diffuseColor.rgb * (vec3(.13, .14, .17) + vec3(1., .93, .8) * rim * .55); '; }
+  // The hair is a shell; in front, below the line of her fringe, it is left out. Two waves make the strands, and at the sides it reaches down past her cheeks.
+  get cut() { return ['attribute float aHair; varying vec4 vLock;', 'vLock = vec4(position, aHair);', 'varying vec4 vLock;', `
+        if (vLock.w > .5 && vLock.z > .02) { float ax = abs(vLock.x), x = vLock.x, line = .015 + .042 * cos(x * 13. + .9) + .020 * abs(sin(x * 27. + .6)) - smoothstep(.185, .285, ax) * .36; if (vLock.y < line) discard; }`]; }
+  girl() { super.girl(); this.parts[PART.hair].castShadow = false; }      // (its shadow would not have the opening, and would fall on her face)
+
   // Her picture is painted from the shape: every dot knows where on her it is, so a stripe is simply "between these two heights".
   skin() {
     const S = this.fine = 7, W = ATLAS.w * S, H = ATLAS.h * S, px = this.skinPx = new Uint8Array(W * H * 4), n = (x, y) => fbm(x * 9 + 3, y * 9 + 5, 2) - 0.5; this.faceTile = ATLAS.tiles.find(t => t.pi === PART.head && t.fi === 4);
@@ -235,7 +244,7 @@ export class Painted extends Look {
     const meet = new Map(), key = i => Math.round(pos[i] * 2000) + ',' + Math.round(pos[i + 1] * 2000) + ',' + Math.round(pos[i + 2] * 2000);
     for (let i = 0; i < pos.length; i += 3) { const k = key(i), m = meet.get(k) || meet.set(k, [0, 0, 0]).get(k); for (let q = 0; q < 3; q++) m[q] += nor[i + q]; }
     for (let i = 0; i < pos.length; i += 3) { const m = meet.get(key(i)), l = Math.hypot(...m) || 1; for (let q = 0; q < 3; q++) nor[i + q] = m[q] / l; }
-    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('aCoat', new THREE.Float32BufferAttribute(cu, 2)); g.setIndex(idx); return g;
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('aCoat', new THREE.Float32BufferAttribute(cu, 2)); g.setAttribute('aHair', new THREE.Float32BufferAttribute(new Float32Array(pos.length / 3).fill(p.name === 'hair' ? 1 : 0), 1)); g.setIndex(idx); return g;
   }
 
   lighten() { if (this.lush < 0.5) return false; this.lush *= 0.72; return true; }
@@ -244,6 +253,7 @@ export class Painted extends Look {
     const p = this.sim.p, t = this.sim.time; this.uWho.value.set(p.x, p.y, p.z);
     for (const q of this.patches) { const d = Math.hypot(q.at.x - cam.pos.x, q.at.z - cam.pos.z); q.m.count = Math.ceil(q.all * this.lush * clamp(1.25 - d / q.far, 0.3, 1)); }
     for (const b of this.balloons) { const { y, x, n } = b.userData; b.position.y = y + Math.sin(t * 0.25 + n * 2) * 0.7; b.position.x = x + Math.sin(t * 0.03 + n) * 5; b.rotation.y = t * 0.03 + n; }
-    super.draw(dt, cam);
+    const hidden = this.sim.cannon && this.sim.cannon.phase === 'up'; for (const m of this.parts) m.visible = !hidden;
+    this.steam.draw(dt); super.draw(dt, cam);
   }
 }

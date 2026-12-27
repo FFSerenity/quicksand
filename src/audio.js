@@ -64,6 +64,12 @@ const SOUNDS = {
   jump(e) { tone('triangle', 230, 430, 0.12, 0.16); if (e.wet) hiss('bandpass', 1500, 2500, 0.18, 0.2, 1); },
   land(e) { tone('sine', 120, 55, 0.12, Math.min(0.5, e.speed * 0.06)); hiss('lowpass', 900, 250, 0.1, 0.22); },
   step(e) { if (e.honey) { hiss('bandpass', rnd(900, 1300), 2100, 0.07, 0.12, 4, 0.04); tone('sine', 180, 320, 0.05, 0.05, 0.05); } if (e.wet) hiss('bandpass', 1400, 2300, 0.12, 0.16, 1); else if (e.sandy) { sift(2600, 1500, 0.12, 0.6); } else hiss('bandpass', rnd(700, 900), 480, 0.07, 0.13, 1); },
+  suck() { hiss('bandpass', 500, 2600, 0.5, 0.5, 2); tone('sine', 170, 620, 0.5, 0.35); tone('sine', 620, 150, 0.16, 0.4, 0.5); },
+  rumble() { for (let i = 0; i < 9; i++) { tone('triangle', rnd(90, 170) + i * 12, rnd(60, 90), 0.09, 0.32, i * 0.115); hiss('bandpass', rnd(700, 1500), 500, 0.05, 0.22, 3, i * 0.115); } hiss('lowpass', 160, 420, 1.1, 0.35, 1); },
+  peek() { tone('sine', 220, 760, 0.12, 0.5, 0, 0.08); hiss('highpass', 1800, 4200, 0.3, 0.1); },
+  tick() { tone('square', 900, 700, 0.03, 0.05); tone('sine', 1500, 1300, 0.05, 0.08); },
+  fuse() { hiss('bandpass', 1400, 4200, 0.5, 0.4, 1.4); tone('triangle', 130, 300, 0.5, 0.3); },
+  boom() { tone('sine', 130, 34, 0.6, 1.0); hiss('lowpass', 2600, 110, 0.55, 1.0, 0.7); hiss('bandpass', 900, 300, 0.25, 0.5, 1); tone('sine', 500, 1500, 0.55, 0.10, 0.12); tone('sine', 1500, 420, 1.35, 0.09, 0.67); },
   clean() { [784, 988, 1175, 1568].forEach((f, i) => tone('sine', f, f * 1.002, 0.55, 0.13, i * 0.085)); },
 };
 export function play(e) { if (ac && ac.state === 'running' && !muted && SOUNDS[e.type]) SOUNDS[e.type](e); }

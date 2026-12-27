@@ -12,6 +12,7 @@ A little 3D game for iPad and touch screens: jump into the honey or the quicksan
 - **Quicksand** gives way a little more, both down and up. It slides, piles up and loses its ripples where you dig about in it.
 - **Whatever you went into sticks** to exactly the parts that went under, and stays on until it is washed off. Go into both: sand sticks thickest to honey.
 - **In the pool** it comes off where the water reaches. Jump in the water to duck right under and get your hair clean. The water goes cloudy, then clears again.
+- **The steam house has a cannon in its chimney.** Step onto the hatch in front of it, under the bouncing arrow: up the pipe you go, and look out at the top. Turn the view or push the left thumb sideways to pick a pool, then jump to fire. Left alone, it goes off by itself.
 - **Nothing can go wrong:** if you sink all the way and don't jump, it spits you out on the bank.
 - On an iPad: Share → Add to Home Screen gives full screen, and it then works without a connection.
 
@@ -38,7 +39,9 @@ Open the game with `?tune` at the end of the address for sliders, separate ones 
 | `src/field.js` | the moving surface of the honey, the sand and the water |
 | `src/look.js` | everything you see |
 | `src/painted.js` | the storybook look, on top of `look.js` |
+| `src/steamhouse.js` | the steam house: its moving parts, smoke, lights, hatch and aiming |
+| `tools/build-steamhouse.mjs` | makes `assets/steamhouse.glb` from the downloaded model |
 | `src/audio.js` | every sound, made from noise and tones |
 | `src/main.js` | touch, keys, camera |
 
-Made with [three.js](https://threejs.org) (MIT licence).
+Made with [three.js](https://threejs.org) (MIT licence). The steam house was generated with [Meshy](https://www.meshy.ai) (private licence), then cut up and slimmed for the game; its gear, hand wheel and armillary sphere are built in code.

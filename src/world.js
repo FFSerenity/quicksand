@@ -45,9 +45,16 @@ export function groundHeight(x, z) {
   return PAINTED ? country(x, z) : hills(x, z);
 }
 
+// The steam house (painted look only): a building with a cannon in its front chimney. Points in its own space are in the model's units.
+export const HOUSE = PAINTED ? (() => {
+  const x = -4.4, z = -10.6, turn = 0.42, s = 4.1, floor = 0.954, c = Math.cos(turn), n = Math.sin(turn), at = (X, Y, Z) => ({ x: x + (X * c + Z * n) * s, y: (Y + floor) * s - 0.04, z: z + (Z * c - X * n) * s });
+  return { x, z, turn, s, floor, at, mouth: at(-0.614, 0.70, -0.225), hatch: { ...at(-0.30, 0, 0.90), y: 0, r: 0.62 }, chimneys: [[-0.614, 0.726, -0.225, 0.11], [-0.313, 0.841, -0.051, 0.11], [-0.432, 0.951, -0.333, 0.12], [-0.216, 0.46, -0.141, 0.07]],
+    walls: [[-0.42, 0.14, 0.42], [0.30, 0.19, 0.43], [0.24, -0.24, 0.36], [-0.36, -0.14, 0.42], [0.56, 0.25, 0.26]].map(([X, Z, r]) => ({ ...at(X, 0, Z), r: r * s, h: 7 })) };
+})() : null;
+
 // Things she can't walk through
 export const TREES = [
-  { x: -3.9, z: -7.2, h: 3.4, s: 1.15 }, { x: 0.2, z: -12.6, h: 2.8, s: 1.0 }, { x: 14.6, z: -9.6, h: 3.2, s: 1.1 },
+  ...(PAINTED ? [{ x: -8.4, z: -3.2, h: 3.4, s: 1.15 }, { x: 1.6, z: -14.6, h: 2.8, s: 1.0 }] : [{ x: -3.9, z: -7.2, h: 3.4, s: 1.15 }, { x: 0.2, z: -12.6, h: 2.8, s: 1.0 }]), { x: 14.6, z: -9.6, h: 3.2, s: 1.1 },
   { x: -3.6, z: 7.4, h: 2.9, s: 1.0 }, { x: 15.4, z: 7.0, h: 3.5, s: 1.2 },
 ];
 export const ROCKS = [
@@ -59,4 +66,5 @@ export const SOLIDS = [
   ...TREES.map(t => ({ x: t.x, z: t.z, r: 0.34, h: t.h })),
   ...ROCKS.map(r => ({ x: r.x, z: r.z, r: r.r, h: r.h })),
   ...COMBS.map(c => ({ x: c.x, z: c.z, r: c.s * 0.56, h: c.s * c.n })),
+  ...(HOUSE ? HOUSE.walls : []),
 ];

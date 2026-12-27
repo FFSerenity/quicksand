@@ -35,6 +35,12 @@ export const T = {
   honeyRun: 1.5,       // how fast honey runs down her and drips off
   honeyFilm: 0.42,     // what is left clinging to her when it has run off (1 = as thick as when she climbs out)
 
+  // the cannon in the chimney
+  shotGravity: 12,     // she hangs in the air a little longer than on a jump
+  shotUp: 9.5,         // how steeply she goes up (m/s)
+  shotLand: 7.6,       // she never hits a pool faster than this, or she would go straight under (m/s)
+  aimFor: 10,          // it goes off by itself after this long (s)
+
   // water
   swimSpeed: 2.7,
   floatDepth: PAINTED ? 1.08 : 1.3,     // she floats with this much of her under water (m)

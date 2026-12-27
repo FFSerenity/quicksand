@@ -4,7 +4,7 @@ import { Sim } from './sim.js';
 import { Look } from './look.js';
 import { Painted } from './painted.js';
 import { T, TUNABLE, PAINTED } from './config.js';
-import { SPAWN, TREES, PITS, pitAt, poolInside, groundHeight } from './world.js';
+import { SPAWN, TREES, PITS, HOUSE, pitAt, poolInside, groundHeight } from './world.js';
 import * as snd from './audio.js';
 
 const $ = id => document.getElementById(id), clamp = (v, a, b) => Math.min(b, Math.max(a, v)), store = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* private window */ } } };
@@ -14,7 +14,7 @@ const knob = k => { const [a, b] = k.split('.'); return b ? [T[a], b] : [T, a]; 
 if (query.has('tune')) { try { const saved = JSON.parse(store.get('quicksandTune2') || '{}'); for (const k of SLIDERS) if (typeof saved[k] === 'number') { const [o, n] = knob(k); o[n] = saved[k]; } } catch (e) { /* start from the usual numbers */ } }
 
 const sim = new Sim(), look = new (PAINTED ? Painted : Look)($('c'), sim);
-const cam = { yaw: SPAWN.yaw, pitch: PAINTED ? 0.27 : 0.4, dist: 6.4, pos: new Vector3(), at: new Vector3(sim.p.x, 1.1, sim.p.z), near: 6.4, touched: 9 };
+const cam = { yaw: SPAWN.yaw, pitch: PAINTED ? 0.21 : 0.4, dist: 6.4, pos: new Vector3(), at: new Vector3(sim.p.x, 1.1, sim.p.z), near: 6.4, touched: 9 };
 
 // ---- touch: the left side walks, the jump button jumps, anywhere else turns the view, two fingers zoom ----
 const stick = { id: null, x0: 0, y0: 0, x: 0, y: 0 }, turning = new Map(), keys = new Set(); let press = false, held = false, pinch = 0;
@@ -73,15 +73,18 @@ const want = new Vector3(), from = new Vector3();
 function follow(dt) {
   const p = sim.p, v = Math.hypot(p.vx, p.vz); cam.touched += dt;
   if (cam.touched > 1.4 && v > 0.7) { const side = Math.atan2(p.vx, p.vz) - cam.yaw; cam.yaw += Math.sin(side) * dt * 0.75 * Math.min(1, v / 3); }
-  const y = Math.max(p.y + sim.lag + 1.12, 0.42), k = 1 - Math.exp(-10 * dt); want.set(p.x, y, p.z); cam.at.x += (want.x - cam.at.x) * (1 - Math.exp(-14 * dt)); cam.at.z += (want.z - cam.at.z) * (1 - Math.exp(-14 * dt)); cam.at.y += (want.y - cam.at.y) * k;
+  // the cannon: a look over her shoulder from up there, then well back to watch her fly
+  const gun = sim.cannon; if (gun) { if (gun.phase !== cam.gun) { cam.gun = gun.phase; if (gun.phase === 'up') cam.goal = Math.atan2(gun.target.x - HOUSE.mouth.x, gun.target.z - HOUSE.mouth.z); } if (gun.phase === 'aim' && stick.x) { cam.yaw -= stick.x * dt * 1.5; cam.goal = null; } for (const k of keys) if (gun.phase === 'aim' && GO[k][0]) { cam.yaw -= GO[k][0] * dt * 1.5; cam.goal = null; } if (cam.touched < 0.1) cam.goal = null; if (typeof cam.goal === 'number') { const a = cam.goal - cam.yaw; cam.yaw += Math.atan2(Math.sin(a), Math.cos(a)) * (1 - Math.exp(-3 * dt)); cam.pitch += (0.42 - cam.pitch) * (1 - Math.exp(-3 * dt)); } } else if (cam.gun) { cam.gun = cam.goal = null; cam.touched = 0.5; }
+  const reach = gun ? { in: cam.dist, up: 9, aim: 5.6, fuse: 6.4, fly: 8.5 }[gun.phase] : cam.dist, aside = gun && (gun.phase === 'aim' || gun.phase === 'fuse') ? 1.7 : 0; cam.side = (cam.side || 0) + (aside - (cam.side || 0)) * (1 - Math.exp(-3.5 * dt));      // she stands to the left, so that she doesn't hide what she aims at
+  const y = Math.max(p.y + sim.lag + 1.12, 0.42), k = 1 - Math.exp(-10 * dt); want.set(p.x - Math.cos(cam.yaw) * cam.side, y + cam.side * 0.25, p.z + Math.sin(cam.yaw) * cam.side); cam.at.x += (want.x - cam.at.x) * (1 - Math.exp(-14 * dt)); cam.at.z += (want.z - cam.at.z) * (1 - Math.exp(-14 * dt)); cam.at.y += (want.y - cam.at.y) * k;
   const c = Math.cos(cam.pitch), dx = -Math.sin(cam.yaw) * c, dy = Math.sin(cam.pitch), dz = -Math.cos(cam.yaw) * c; let d = 0.8;
-  for (; d < cam.dist; d += 0.2) { from.set(cam.at.x + dx * d, cam.at.y + dy * d, cam.at.z + dz * d); if (from.y < Math.max(0, groundHeight(from.x, from.z)) + 0.35 || TREES.some(t => Math.abs(from.x - t.x) < 1.25 * t.s && Math.abs(from.z - t.z) < 1.25 * t.s && from.y > t.h - 1.1 * t.s && from.y < t.h + 1.7 * t.s)) break; }
-  d = Math.min(cam.dist, d); cam.near += (d - cam.near) * (1 - Math.exp(-(d < cam.near ? 18 : 4) * dt)); cam.pos.set(cam.at.x + dx * cam.near, cam.at.y + dy * cam.near, cam.at.z + dz * cam.near);
+  for (; d < reach && !gun; d += 0.2) { from.set(cam.at.x + dx * d, cam.at.y + dy * d, cam.at.z + dz * d); if (from.y < Math.max(0, groundHeight(from.x, from.z)) + 0.35 || TREES.some(t => Math.abs(from.x - t.x) < 1.25 * t.s && Math.abs(from.z - t.z) < 1.25 * t.s && from.y > t.h - 1.1 * t.s && from.y < t.h + 1.7 * t.s) || (HOUSE && from.y < 7 && HOUSE.walls.some(w => Math.hypot(from.x - w.x, from.z - w.z) < w.r + 0.3))) break; }
+  d = gun ? reach : Math.min(cam.dist, d); cam.near += (d - cam.near) * (1 - Math.exp(-(d < cam.near ? 18 : 4) * dt)); cam.pos.set(cam.at.x + dx * cam.near, cam.at.y + dy * cam.near, cam.at.z + dz * cam.near);
 }
 
 function input() {
   let x = stick.x, y = stick.y; const l = Math.hypot(x, y); if (l < 0.16) x = y = 0; for (const k of keys) { x += GO[k][0]; y += GO[k][1]; }
-  const s = Math.sin(cam.yaw), c = Math.cos(cam.yaw), i = { x: -y * s - x * c, z: -y * c + x * s, jump: press, held }; press = false; return i;
+  const s = Math.sin(cam.yaw), c = Math.cos(cam.yaw), i = { x: -y * s - x * c, z: -y * c + x * s, jump: press, held, look: cam.yaw }; press = false; return i;
 }
 
 // ---- keep it smooth: if this device can't keep up, draw a little less sharply ----
@@ -102,7 +105,7 @@ function frame(now) {
 }
 function advance(dt) {
   const n = dt > 1 / 45 ? 2 : 1, i = input(); for (let k = 0; k < n; k++) { for (const e of sim.step(dt / n, i)) { look.happened(e); snd.play(e); if (e.type === 'heave' || e.type === 'pop') stuckFor = 0; } i.jump = false; }
-  stuckFor = sim.p.goo > 0.5 ? stuckFor + dt : 0; jb.classList.toggle('hint', stuckFor > 2.2);
+  stuckFor = sim.p.goo > 0.5 ? stuckFor + dt : 0; jb.classList.toggle('hint', stuckFor > 2.2 || !!(sim.cannon && sim.cannon.phase === 'aim' && sim.cannon.t > 0.6));
   snd.hum(dt, sim); follow(dt);
 }
 document.addEventListener('visibilitychange', () => { snd.sleep(document.hidden); letGo(); last = performance.now(); pace.skip = 90; });
