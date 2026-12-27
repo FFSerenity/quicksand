@@ -367,23 +367,28 @@ export class Look {
     for (let i = 0; i < 40; i++) { const k = Math.random() * c.n | 0, y = w[k * 3 + 1]; if (c.honey[k] < 0.5 || y < y0 || y > y1) continue; const x = w[k * 3], z = w[k * 3 + 2]; Object.assign(t, { on: true, k, x: x + (x - this.sim.p.x) * 0.5, z: z + (z - this.sim.p.z) * 0.5, age: 0, off: 0, r: 0.02 + Math.random() * 0.03, len: 0.7 + Math.random() * 1.1 }); return; }
   }
   drawGoop(dt) {
-    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), a = new THREE.Vector3(), b = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), sc = new THREE.Vector3(), zero = new THREE.Matrix4().makeScale(0, 0, 0), top = (x, z) => this.floorAt(x, z);
-    this.bl.forEach((d, i) => {
-      if (!d.on) { this.blobs.setMatrixAt(i, zero); return; }
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), a = new THREE.Vector3(), b = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), sc = new THREE.Vector3(), top = (x, z) => this.floorAt(x, z);
+    // Preserve simulation slots. Only the packed matrix prefix is submitted.
+    let drops = 0, strands = 0;
+    this.bl.forEach(d => {
+      if (!d.on) return;
       if (!d.lie) {
         d.vy -= 9 * dt; d.x += d.vx * dt; d.y += d.vy * dt; d.z += d.vz * dt; const g = top(d.x, d.z);
-        if (d.y < g && d.vy < 0) { if (!this.dryAt(d.x, d.z)) { d.on = false; if (!uBelow.value && HONEY.inside(d.x, d.z) > 0 && d.r > 0.035) this.sim.goo.honey.add(d.x, d.z, 0.3, 0.03); this.blobs.setMatrixAt(i, zero); return; } d.y = g + 0.004; d.lie = 0.001; }
+        if (d.y < g && d.vy < 0) { if (!this.dryAt(d.x, d.z)) { d.on = false; if (!uBelow.value && HONEY.inside(d.x, d.z) > 0 && d.r > 0.035) this.sim.goo.honey.add(d.x, d.z, 0.3, 0.03); return; } d.y = g + 0.004; d.lie = 0.001; }
         const v = Math.hypot(d.vx, d.vy, d.vz); a.set(d.vx, d.vy, d.vz).normalize(); q.setFromUnitVectors(up, a); const l = 1 + Math.min(1.1, v * 0.16); sc.set(d.r / Math.sqrt(l), d.r * l, d.r / Math.sqrt(l));
       } else { d.lie += dt; const w = Math.min(1, d.lie * 5), f = Math.max(0, 1 - Math.max(0, d.lie - 7) / 3); if (!f) d.on = false; q.identity(); sc.set(d.r * (1 + 1.3 * w) * f, d.r * (1 - 0.72 * w) * f, d.r * (1 + 1.3 * w) * f); }      // it lies there as a little puddle, then soaks away
-      this.blobs.setMatrixAt(i, m.compose(b.set(d.x, d.y, d.z), q, sc));
+      if (d.on) this.blobs.setMatrixAt(drops++, m.compose(b.set(d.x, d.y, d.z), q, sc));
     });
-    const w = this.sim.coat.world; this.th.forEach((t, i) => {
-      if (!t.on) { this.threads.setMatrixAt(i, zero); return; } t.age += dt; a.set(w[t.k * 3], w[t.k * 3 + 1], w[t.k * 3 + 2]); b.set(t.x, top(t.x, t.z) - 0.01, t.z); const long = a.distanceTo(b);
+    const w = this.sim.coat.world; this.th.forEach(t => {
+      if (!t.on) return; t.age += dt; a.set(w[t.k * 3], w[t.k * 3 + 1], w[t.k * 3 + 2]); b.set(t.x, top(t.x, t.z) - 0.01, t.z); const long = a.distanceTo(b);
       if (!t.off && (long > t.len || t.age > 2.6)) { t.off = 0.001; if (long > 0.25) this.blob((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2, 0, 0, 0, 0.018 + t.r * 0.35); }
-      if (t.off) { t.off += dt * 4; if (t.off >= 1 || a.y < b.y) { t.on = false; this.threads.setMatrixAt(i, zero); return; } a.lerp(b, t.off * t.off); }                      // it has snapped: the upper end drops back
-      const l = a.distanceTo(b), r = t.r / (1 + l * 1.3); if (a.y < b.y || l < 0.02) { this.threads.setMatrixAt(i, zero); return; } a.sub(b).normalize(); q.setFromUnitVectors(up, a); this.threads.setMatrixAt(i, m.compose(b, q, sc.set(r, l, r)));
+      if (t.off) { t.off += dt * 4; if (t.off >= 1 || a.y < b.y) { t.on = false; return; } a.lerp(b, t.off * t.off); }                      // it has snapped: the upper end drops back
+      const l = a.distanceTo(b), r = t.r / (1 + l * 1.3); if (a.y < b.y || l < 0.02) return; a.sub(b).normalize(); q.setFromUnitVectors(up, a); this.threads.setMatrixAt(strands++, m.compose(b, q, sc.set(r, l, r)));
     });
-    this.blobs.instanceMatrix.needsUpdate = this.threads.instanceMatrix.needsUpdate = true;
+    this.blobs.count = drops;
+    this.threads.count = strands;
+    if (drops) this.blobs.instanceMatrix.needsUpdate = true;
+    if (strands) this.threads.instanceMatrix.needsUpdate = true;
   }
 
   // Footprints: a smudge of whatever is on her feet, and a few grains caught in the grass. They fade after a while.
