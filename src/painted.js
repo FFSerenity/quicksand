@@ -508,7 +508,7 @@ export class Painted extends Look {
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('aCoat', new THREE.Float32BufferAttribute(cu, 2)); g.setAttribute('aHair', new THREE.Float32BufferAttribute(new Float32Array(pos.length / 3).fill({ hair: 1, head: 2, torso: 3, armL: 4, armR: 4, foreL: 5, foreR: 5, legL: 6, legR: 6.5, shinL: 7, shinR: 7.5, footL: 8, footR: 8.5, tail: 9, tailR: 9 }[p.name]), 1)); g.setIndex(idx); return g;
   }
 
-  lighten() { if (this.cave.on) { const on = this.cave.uMirror.value; this.cave.uMirror.value = 0; return !!on; } if (this.lush < 0.5) return false; this.lush *= 0.72; return true; }
+  lighten() { if (this.cave.on) return this.cave.lighten(); if (this.lush < 0.5) return false; this.lush *= 0.72; return true; }
 
   draw(dt, cam) {
     if (this.cave.on) { this.camera.position.copy(cam.pos); this.camera.lookAt(cam.at); this.camera.updateMatrixWorld(); for (const m of this.parts) m.visible = true; this.cave.draw(dt); return super.draw(dt, cam); }

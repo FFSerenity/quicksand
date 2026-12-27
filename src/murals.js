@@ -1,7 +1,7 @@
 // The glowing drawings on the cave wall: nine pictures side by side, all the way round. They are drawn once, with code, onto one dark picture;
 // cave.js lays that on the stone and adds it as light. Lengths are metres on the wall, y goes up, 0, 0 is the middle of the bottom edge of a picture.
 const TAU = Math.PI * 2;
-export const MURAL = { scenes: 9, rows: 3, w: 4096, h: 1536, y0: 1.75, y1: 7.0 };      // three pictures to a row; y0, y1: from where to where on the wall (m)
+export const MURAL = { scenes: 9, rows: 3, w: 3072, h: 1152, y0: 1.75, y1: 7.0 };      // three pictures to a row; y0, y1: from where to where on the wall (m)
 const K = { cyan: '#46dcff', mint: '#3dffc0', violet: '#a870ff', pink: '#ff6ec4', amber: '#ffb14a', blue: '#5a86ff', yellow: '#ffe66b', white: '#dff6ff', red: '#ff7566' };
 // the colour that most of each picture shines in, for the light it throws on the stone
 export const TONES = [K.pink, K.blue, K.mint, K.yellow, K.amber, K.violet, K.cyan, K.red, K.violet];
@@ -17,7 +17,7 @@ export function drawMurals(width) {                  // width: how many metres o
   const line = (pts, closed) => { const p = new Path2D(); pts.forEach((q, i) => p[i ? 'lineTo' : 'moveTo'](...q)); if (closed) p.closePath(); return p; };
   const oval = (x, y, rx, ry = rx, a = 0, b = TAU) => { const p = new Path2D(); p.ellipse(x, y, rx, ry, 0, a, b); return p; };
   // light: a wide faint glow, a narrow strong one, and a nearly white core
-  const ink = (p, c, w = 0.075, a = 1) => { g.strokeStyle = c; for (const [k, al] of [[9, 0.035], [4.6, 0.08], [2.2, 0.24], [1, 0.9]]) { g.globalAlpha = al * a; g.lineWidth = w * k; g.stroke(p); } g.strokeStyle = pale(c); g.globalAlpha = 0.45 * a; g.lineWidth = w * 0.34; g.stroke(p); };
+  const ink = (p, c, w = 0.075, a = 1) => { g.strokeStyle = c; for (const [k, al] of [[9, 0.035], [4.6, 0.08], [2.2, 0.24], [1, 0.9]]) { g.globalAlpha = al * a; g.lineWidth = w * k; g.stroke(p); } g.strokeStyle = pale(c); g.globalAlpha = 0.45 * a; g.lineWidth = w * 0.41; g.stroke(p); };
   const wash = (p, c, a = 0.13) => { g.fillStyle = c; g.globalAlpha = a; g.fill(p); };
   const hide = p => { g.globalCompositeOperation = 'source-over'; g.globalAlpha = 0.92; g.fillStyle = '#000'; g.fill(p); g.globalCompositeOperation = 'lighter'; };      // what is in front covers what is behind
   const shape = (pts, c, w, a = 0.13) => { const p = curve(pts, true); hide(p); wash(p, c, a); ink(p, c, w); };
@@ -137,6 +137,17 @@ export function drawMurals(width) {                  // width: how many metres o
   function drip(x, y) { ink(curve([[x, y], [x + 0.03, y - 0.35], [x, y - 0.55]]), K.amber, 0.05); dot(x, y - 0.68, 0.075, K.amber); }
 
   const sx = MURAL.w / width, row = MURAL.h / MURAL.rows, sy = row / (MURAL.y1 - MURAL.y0), per = MURAL.scenes / MURAL.rows;
-  PICTURES.forEach((draw, i) => { g.save(); g.beginPath(); g.rect(0, Math.floor(i / per) * row + 2, MURAL.w, row - 4); g.clip(); g.translate((i % per + 0.5) / per * MURAL.w, (Math.floor(i / per) + 1) * row - 4); g.scale(sx, -sy); g.lineCap = g.lineJoin = 'round'; draw(); g.restore(); });
+  PICTURES.forEach((draw, i) => { g.save(); g.beginPath(); g.rect(0, Math.floor(i / per) * row + 2, MURAL.w, row - 4); g.clip(); g.translate((i % per + 0.5) / per * MURAL.w, (Math.floor(i / per) + 1) * row - 4); g.scale(sx, -sy); g.lineCap = g.lineJoin = 'round'; draw();
+    // A small constellation links the nine panels through their empty margins.
+    const hue = TONES[i];
+    for (const side of [-1, 1]) {
+      const x = side * 6.91;
+      const points = [[x, 1.72], [x + side*.21, 2.23], [x, 2.67], [x - side*.18, 3.13], [x, 3.55]];
+      ink(line(points), hue, .022, .62);
+      for (const [px, py] of points) dot(px, py, .036, hue);
+      star(x, 2.67, .15, K.white, .029);
+    }
+    g.restore();
+  });
   return cv;
 }

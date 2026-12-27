@@ -50,7 +50,13 @@ export class Cave {
     // the same kinds of lights as above ground, so that nothing has to be prepared anew when she gets here; only she is lit by them
     const sun = this.sun = new THREE.DirectionalLight('#9f9bff', 0.9); sun.castShadow = true; sun.shadow.mapSize.set(1024, 1024); const c = sun.shadow.camera; c.left = c.bottom = -4; c.right = c.top = 4; c.near = 1; c.far = 24; sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.03; S.add(sun, sun.target, new THREE.HemisphereLight('#6a5ce8', '#1f8a8e', 1.0)); S.environment = look.scene.environment; S.environmentIntensity = 0.10; S.fog = new THREE.Fog(AIR, 14, 60);
     this.lamps = this.places(); this.halos = [];
-    this.rock(); this.boulders(); this.floor(); this.crystals(); this.mushrooms(); this.roof(); this.plants(); this.streams(); this.lake(); this.lotus(); this.jellies(); this.starlets(); this.halo(); this.dust();
+    // Jobs are ordered: roof uses the rock tips, and halo needs every lamp.
+    this.jobs = [this.rock, this.boulders, this.floor, this.crystals, this.mushrooms,
+      this.roof, this.plants, this.streams, this.lake, this.lotus, this.jellies,
+      this.starlets, this.halo, this.dust];
+  }
+  prepare() {
+    while (this.jobs.length) this.jobs.shift().call(this);
   }
   mat(vs, fs, uniforms = {}, o = {}) { return new THREE.ShaderMaterial({ uniforms: { ...this.U, ...uniforms }, vertexShader: VERT + vs, fragmentShader: FRAG + fs + OUT, ...o }); }
   add(g, m, order = 0) { const o = new THREE.Mesh(g, m); o.renderOrder = order; o.frustumCulled = false; this.scene.add(o); return o; }
@@ -74,7 +80,7 @@ export class Cave {
 
   // ---- stone ----
   rock() {
-    const A = 264, T = 60, P = [], idx = [], v = new THREE.Vector3(), TAU = Math.PI * 2;
+    const A = 252, T = 52, P = [], idx = [], v = new THREE.Vector3(), TAU = Math.PI * 2;
     for (let j = 0; j <= T; j++) for (let i = 0; i < A; i++) {
       const a = i / A * TAU, th = j / T * Math.PI / 2, q = Math.sqrt(Math.max(0, Math.cos(th))), R = CAVE.rock(a), y = CAVE.top * Math.sin(th) ** 1.2, ca = Math.cos(a), sa = Math.sin(a), k = [ca * 8, sa * 8], calm = step(0.7, 2.0, y) * step(9.0, 7.2, y);      // calm: the band with the drawings, where the stone is smoother
       // above it folds that hang down like curtains, with rough stone between them
@@ -94,13 +100,16 @@ export class Cave {
       vec2 gp = floor((vW.xy + vW.zx * 1.7) * 18.); float gl = step(.9965, h21(gp)); c += vec3(.8, .9, 1.) * gl * pow(.5 + .5 * sin(uTime * 1.7 + h21(gp + 3.) * 40.), 6.) * smoothstep(24., 8., distance(vW, cameraPosition)) * 1.3;
       // the drawings: light on the stone, a little worn. They wake up as she comes near; each star sends a ring of light over all of them, and they stay brighter.
       float my = (vW.y - ${f2(MURAL.y0)}) / ${f2(MURAL.y1 - MURAL.y0)}; vec2 mu = vec2(vM.x, 1. - (floor(vM.y + .5) + 1. - clamp(my, .006, .994)) / ${MURAL.rows}.); float on = step(0., my) * step(my, 1.); vec3 pic = texture2D(uArt, mu).rgb * on, soft = texture2D(uArt, mu, 4.5).rgb * on;
-      float worn = .58 + .55 * smoothstep(.28, .60, t2.r * .55 + t2.g * .45), near = smoothstep(15., 6., distance(vW.xz, uHer.xz)), age = uTime - uWave.z, rr = distance(vW, vec3(uWave.x, 1., uWave.y)), ring = exp(-pow((rr - age * 12.) * .5, 2.)) * exp(-age * .25) * step(0., age);
+      float worn = .74 + .42 * smoothstep(.28, .60, t2.r * .55 + t2.g * .45), near = 1. - smoothstep(6., 15., distance(vW.xz, uHer.xz)), age = uTime - uWave.z, rr = distance(vW, vec3(uWave.x, 1., uWave.y)), ring = exp(-.25 * (rr - age * 12.) * (rr - age * 12.)) * exp(-age * .25) * step(0., age);
       float run = pow(.5 + .5 * sin((vM.x + vM.y) * 34. - uTime * .9 + vW.y * .9 + t1.g * 4.), 3.), power = .60 + .42 * run + .55 * near + .40 * uFound + 1.5 * ring + .35 * uBloom;
-      c += stone * soft * 2.4 * power; c += stone * vec3(.75, .66, 1.) * uBloom * .6 * smoothstep(20., 0., length(vW.xz));
+      // A cool halo catches on mineral veins; keep the bright strokes distinct.
+      c += (stone * 1.8 + vec3(.13,.18,.32)) * soft * power;
+      c += soft * (.06 + .26 * near + .28 * ring) * smoothstep(.31,.66,t1.g);
+      c += stone * vec3(.75, .66, 1.) * uBloom * .6 * smoothstep(20., 0., length(vW.xz));
       pic = max(vec3(0.), mix(vec3(dot(pic, vec3(.3, .59, .11))), pic, 1.45)) * worn * power * (1. - far(vW) * .30); pic *= 1.25 / (1. + .50 * max(pic.r, max(pic.g, pic.b)));      // strong light, but it keeps its colour
       gl_FragColor = vec4(air(c, vW) + pic, 1.);`, { uArt: { value: art } }, { side: THREE.DoubleSide }); this.shell = this.add(g, this.rockMat);
     // stalactites and stalagmites
-    const cone = new THREE.ConeGeometry(1, 1, 9, 6, true); { const p = cone.attributes.position; for (let i = 0; i < p.count; i++) { const h = 0.5 - p.getY(i), k = (0.35 + 0.65 * h) * (1 + 0.16 * Math.sin(p.getY(i) * 21)); p.setXYZ(i, p.getX(i) * k, p.getY(i) - 0.5, p.getZ(i) * k); } cone.computeVertexNormals(); }
+    const cone = new THREE.ConeGeometry(1, 1, 8, 5, true); { const p = cone.attributes.position; for (let i = 0; i < p.count; i++) { const h = 0.5 - p.getY(i), k = (0.35 + 0.65 * h) * (1 + 0.16 * Math.sin(p.getY(i) * 21)); p.setXYZ(i, p.getX(i) * k, p.getY(i) - 0.5, p.getZ(i) * k); } cone.computeVertexNormals(); }
     const r = seeded(5), list = [], down = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI), V = (x, y, z) => new THREE.Vector3(x, y, z); this.tips = [];
     for (let i = 0; i < 190 && list.length < 96; i++) { const a = r() * 6.283, d = Math.sqrt(r()) * 17, x = Math.cos(a) * d, z = Math.sin(a) * d; if (d < 1.6 || Object.values(CAVE.holes).some(h => Math.hypot(h.x - x, h.z - z) < 1.6) || Math.hypot(x - 8.5, z + 5.9) < 2.4 || Math.hypot(x + 5.5, z + 6.2) < 1.8) continue; const y = CAVE.ceiling(x, z) - 0.25, l = Math.min(y - 7.4, 1.2 + r() * r() * 4.6), w = 0.16 + l * 0.10; if (l < 0.5) continue; const c = this.lightAt(x, y - l * 0.6, z); list.push({ p: V(x, y, z), q: down, s: V(w, l, w), c: new THREE.Color(c[0], c[1], c[2]) }); if (r() < 0.6) this.tips.push([x, y - l, z]); }
     for (let i = 0; i < 54; i++) { const a = r() * 6.283, d = CAVE.rock(a) - 1.2 - r() * 1.1, x = Math.cos(a) * d, z = Math.sin(a) * d, l = 0.5 + r() * r() * 1.7; const c = this.lightAt(x, l * 0.5, z); list.push({ p: V(x, CAVE.ground(x, z) + l - 0.1, z), q: null, s: V(0.16 + l * 0.17, l, 0.16 + l * 0.17), c: new THREE.Color(c[0], c[1], c[2]) }); }
@@ -153,11 +162,11 @@ export class Cave {
   // ---- mushrooms ----
   mushrooms() {
     // a cap: a dome with a turned-in lip, gills underneath; aPart: 0 dome, 1 gills, 2 spots, 3 stem
-    const cap = this.capGeo = (seg, spots, fine = true) => { const pos = [], nor = [], part = [], idx = [], prof = [], V = THREE.Vector2; for (let i = 0; i <= 10; i++) { const a = i / 10 * 1.62; prof.push([new V(Math.sin(a), Math.cos(a) * 0.62), 0]); } prof.push([new V(0.93, -0.09), 1], [new V(0.60, 0.05), 1], [new V(0.16, 0.10), 1]);
+    const cap = this.capGeo = (seg, spots, fine = true) => { const pos = [], nor = [], part = [], idx = [], prof = [], V = THREE.Vector2; for (let i = 0; i <= (fine ? 10 : 6); i++) { const a = i / (fine ? 10 : 6) * 1.62; prof.push([new V(Math.sin(a), Math.cos(a) * 0.62), 0]); } prof.push([new V(0.93, -0.09), 1], [new V(0.60, 0.05), 1], [new V(0.16, 0.10), 1]);
       const l = new THREE.LatheGeometry(prof.map(q => q[0]), seg), lp = l.attributes.position, ln = l.attributes.normal; for (let i = 0; i < lp.count; i++) { pos.push(lp.getX(i), lp.getY(i), lp.getZ(i)); nor.push(ln.getX(i), ln.getY(i), ln.getZ(i)); part.push(prof[i % prof.length][1]); } idx.push(...l.index.array);
       const r = seeded(31), taken = []; for (let k = 0, n = 0; k < 200 && n < spots; k++) { const a = r() * 6.283, t = 0.12 + r() * 1.18, w = 0.07 + r() * 0.10; const p = new THREE.Vector3(Math.sin(t) * Math.cos(a), Math.cos(t) * 0.62, Math.sin(t) * Math.sin(a)); if (taken.some(q => q[0].distanceTo(p) < q[1] + w + 0.05)) continue; taken.push([p, w]); n++; const s = new THREE.SphereGeometry(w, fine ? 9 : 5, fine ? 6 : 3), m = new THREE.Matrix4().compose(p, new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(p.x, p.y * 2.2, p.z).normalize()), new THREE.Vector3(1, 0.34, 1)); s.applyMatrix4(m); const o = pos.length / 3; pos.push(...s.attributes.position.array); nor.push(...s.attributes.normal.array); for (let i = 0; i < s.attributes.position.count; i++) part.push(2); for (const i of s.index.array) idx.push(o + i); }
       return this.geo({ position: [pos, 3], normal: [nor, 3], aPart: [part, 1], index: idx }); };
-    const stem = (() => { const p = [[0.30, 0], [0.24, 0.06], [0.165, 0.22], [0.135, 0.5], [0.13, 0.8], [0.17, 1.0]].map(q => new THREE.Vector2(...q)), g = new THREE.LatheGeometry(new THREE.SplineCurve(p).getPoints(14), 14); g.setAttribute('aPart', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count).fill(3), 1)); return g; })();
+    const stem = (() => { const p = [[0.30, 0], [0.24, 0.06], [0.165, 0.22], [0.135, 0.5], [0.13, 0.8], [0.17, 1.0]].map(q => new THREE.Vector2(...q)), g = new THREE.LatheGeometry(new THREE.SplineCurve(p).getPoints(9), 10); g.setAttribute('aPart', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count).fill(3), 1)); return g; })();
     this.shroomMat = this.mat('attribute float aPart; varying float vQ; varying vec3 vO; void main() { vQ = aPart; vO = (modelMatrix * vec4(0., 0., 0., 1.)).xyz;\n#ifdef USE_INSTANCING\n vO = instanceMatrix[3].xyz;\n#endif\n vec3 p = position; float sway = sin(uTime * .7 + vO.x + vO.z) * .02; p.x += sway * (aPart > 2.5 ? p.y * p.y : 1.); gl_Position = put(p, normal); }', `varying float vQ; varying vec3 vO; void main() { makeWay(vW);
       vec3 n = normalize(vN), V = normalize(cameraPosition - vW); float beat = .86 + .14 * sin(uTime * .9 + vO.x * 2. + vO.z * 1.3), fr = pow(1. - abs(dot(n, V)), 2.), near = smoothstep(3.2, .8, distance(vW, uHer + vec3(0., .9, 0.))); vec3 c, h = vK; vec4 t = texture2D(uNoise, vP.xz * .8 + vP.y * .4);
       if (vQ < .5) { float r = length(vP.xz); c = h * mix(.16, .62, smoothstep(.25, 1., r)) * (.75 + .5 * t.r); c += h * smoothstep(.86, 1., r) * .75 * beat; c += mix(h, vec3(1.), .4) * fr * .45; vec3 R = reflect(-V, n); c += vec3(1.) * smoothstep(.92, .98, dot(R, normalize(vec3(-.3, .85, .4)))) * .35; }
@@ -169,7 +178,7 @@ export class Cave {
     CAVE.shrooms.forEach((q, i) => { const c = this.shroomHue(i); one(q.x, q.z, q.h, q.h * 0.36, c, 0.04); this.halos.push([q.x, q.h * 0.86, q.z, q.h * 1.2, c, 0.06]); for (let k = 0; k < 4; k++) { const a = r() * 6.283, d = 0.6 + r() * 0.8, h = q.h * (0.16 + r() * 0.26); if (CAVE.inside(q.x + Math.cos(a) * d, q.z + Math.sin(a) * d) > 0.4) one(q.x + Math.cos(a) * d, q.z + Math.sin(a) * d, h, h * 0.40, c, 0.16); } });
     CAVE.far.forEach((q, i) => { if (!q.big) return; const c = this.farHue(i); one(q.x, q.z, q.h, q.h * 0.33, c, 0.04); for (let k = 0; k < 5; k++) { const a = r() * 6.283, d = 1.1 + r() * 1.4, h = q.h * (0.14 + r() * 0.26); one(q.x + Math.cos(a) * d, q.z + Math.sin(a) * d, h, h * 0.40, c, 0.14); } });
     for (let i = 0; i < 130; i++) { const a = r() * 6.283, d = CAVE.wall(a) + 4.2 - Math.sqrt(r()) * 10, x = Math.cos(a) * d, z = Math.sin(a) * d, h = 0.14 + r() * 0.36 + Math.max(0, -CAVE.inside(x, z)) * 0.12; if (CAVE.lake.inside(x, z) > -0.4 || Object.values(CAVE.holes).some(o => Math.hypot(o.x - x, o.z - z) < 1.7) || CAVE.stars.some(o => Math.hypot(o.x - x, o.z - z) < 0.8 && o.y < 2)) continue; one(x, z, h, h * 0.46, GLOW[r() * 6 | 0], 0.2); }
-    const small = caps.filter(q => q.s.x < 0.42); this.many(cap(26, 14), this.shroomMat, caps.filter(q => q.s.x >= 0.42)); this.tiny = this.many(cap(14, 6, false), this.shroomMat, small); this.many(stem, this.shroomMat, stems);
+    const small = caps.filter(q => q.s.x < 0.42); this.many(cap(22, 14), this.shroomMat, caps.filter(q => q.s.x >= 0.42)); this.tiny = this.many(cap(12, 6, false), this.shroomMat, small); this.many(stem, this.shroomMat, stems);
     // the springy ones move, so each is a thing of its own
     this.springs = CAVE.caps.map((q, i) => { const c = ['#ffb14a', '#3dffc0', '#ff6ec4'][i], o = new THREE.Group(), y = CAVE.ground(q.x, q.z), h = q.h - y, one = (g, s, yy) => { const m = new THREE.InstancedMesh(g, this.shroomMat, 1); m.setMatrixAt(0, new THREE.Matrix4()); m.setColorAt(0, C(c)); m.scale.copy(s); m.position.y = yy; m.frustumCulled = false; o.add(m); return m; }; one(stem, V(q.r * 1.5, h - q.r * 0.38, q.r * 1.5), 0); const top = one(cap(36, 17), V(q.r * 1.06, q.r * 0.72, q.r * 1.06), h - q.r * 0.44); o.position.set(q.x, y, q.z); this.scene.add(o); this.halos.push([q.x, q.h * 0.7, q.z, q.r * 3.6, c, 0.08]); return { o, top, y0: h - q.r * 0.44, s0: q.r * 0.72, v: 0, k: 0 }; });
   }
@@ -210,11 +219,20 @@ export class Cave {
 
   // ---- the lake: a mirror that lights up where it is stirred ----
   lake() {
-    const s = this.sim, n = s.lake.n; this.lakePx = new Uint8Array(n * n * 4); const t = this.lakeTex = new THREE.DataTexture(this.lakePx, n, n); t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true; this.rt = new THREE.WebGLRenderTarget(16, 16, { type: THREE.HalfFloatType, samples: 0 }); this.eye = new THREE.PerspectiveCamera(); this.uMirror = { value: 1 }; this.uRefl = { value: new THREE.Matrix4() };
+    const s = this.sim, n = s.lake.n; this.lakePx = new Uint8Array(n * n * 2); const t = this.lakeTex = new THREE.DataTexture(this.lakePx, n, n, THREE.RGFormat); t.unpackAlignment = 1; t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true; this.rt = new THREE.WebGLRenderTarget(16, 16, { type: THREE.HalfFloatType, samples: 0 }); this.eye = new THREE.PerspectiveCamera(); this.uMirror = { value: 1 }; this.uRefl = { value: new THREE.Matrix4() };
+    this.mirrorLevel = 2;
+    this.lakeFrustum = new THREE.Frustum();
+    this.lakeClip = new THREE.Matrix4();
+    this.mirrorSize = new THREE.Vector2();
+    this.mirrorPose = new THREE.Matrix4();
     const g = new THREE.PlaneGeometry(CAVE.lake.r * 2.1, CAVE.lake.r * 2.1, 1, 1); g.rotateX(-Math.PI / 2); const m = this.water = this.add(g, this.mat('uniform mat4 uRefl; varying vec4 vR; void main() { gl_Position = put(position, normal); vR = uRefl * vec4(vW, 1.); }', `uniform sampler2D uLake; uniform sampler2D uSky; uniform float uMirror; varying vec4 vR; void main() {
       vec2 uv = vW.xz / ${f2(CAVE.lake.r * 2)} + .5; vec4 L = texture2D(uLake, uv); float e = 1. / ${n}.; vec2 gr = vec2(texture2D(uLake, uv + vec2(e, 0.)).r - texture2D(uLake, uv - vec2(e, 0.)).r, texture2D(uLake, uv + vec2(0., e)).r - texture2D(uLake, uv - vec2(0., e)).r);
       vec4 w1 = texture2D(uNoise, vW.xz * .16 + uTime * vec2(.010, .007)), w2 = texture2D(uNoise, vW.xz * .37 - uTime * vec2(.012, .015)); vec2 sl = gr * 2.6 + (w1.rg - .5) * .10 + (w2.rg - .5) * .06; vec3 V = normalize(cameraPosition - vW); float fr = .16 + .84 * pow(1. - max(0., V.y), 3.);
-      vec2 q = vR.xy / vR.w + sl * vec2(.30, .55); vec3 sky = mix(${glsl('#2a2170')}, texture2D(uSky, clamp(q, .002, .998)).rgb, uMirror);
+      vec3 sky = mix(${glsl('#32236c')}, ${glsl('#388bb1')}, w1.r * w2.g);
+      if (uMirror > .5) {
+        vec2 q = vR.xy / max(vR.w, .001) + sl * vec2(.30, .55);
+        sky = texture2D(uSky, clamp(q, .002, .998)).rgb;
+      }
       float bed = texture2D(uNoise, vW.xz * .28 + sl * .5).r, li = 1. - abs(texture2D(uNoise, vW.xz * .13 + uTime * .006).r - texture2D(uNoise, vW.xz * .15 - uTime * .008 + .4).r) * 6.; vec3 deep = mix(${glsl('#0a1f55')}, ${glsl('#0f5f86')}, bed) * .55 + ${glsl('#2bd9e8')} * pow(clamp(li, 0., 1.), 5.) * .16;
       vec3 c = mix(deep, sky * 1.12, clamp(fr, 0., 1.)); c += vec3(.7, .9, 1.) * smoothstep(.03, .16, length(gr)) * .10;
       // blue tears: tiny lights in the water that flare up when it moves
@@ -222,11 +240,48 @@ export class Cave {
       c += vec3(.7, .85, 1.) * uBloom * .26 * smoothstep(5., .6, length(vW.xz)); gl_FragColor = vec4(mix(c, air(c, vW), .6), clamp(.62 + fr * .5 + glow * .3, 0., 1.));`, { uLake: { value: t }, uSky: { value: this.rt.texture }, uMirror: this.uMirror, uRefl: this.uRefl }, { transparent: true, depthWrite: false }), 1); m.position.y = CAVE.lake.y;
   }
   // the lake sees the cave from below the water, upside down
+  lighten() {
+    if (!this.mirrorLevel) return false;
+    this.uMirror.value = --this.mirrorLevel ? 1 : 0;
+    this.lastMirror = -Infinity;
+    if (!this.mirrorLevel) this.rt.setSize(1, 1);
+    return true;
+  }
   reflect(cam) {
-    const R = this.look.renderer, y = CAVE.lake.y, e = this.eye, size = R.getDrawingBufferSize(new THREE.Vector2()), w = Math.min(1100, Math.round(size.x * 0.5)), h = Math.round(w * size.y / size.x); if (this.rt.width !== w || this.rt.height !== h) this.rt.setSize(w, h);
+    // Reject a disk expanded past the irregular shore against the six view planes.
+    const y = CAVE.lake.y, radius = CAVE.lake.r + .3;
+    this.lakeFrustum.setFromProjectionMatrix(this.lakeClip.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+    for (const { normal: n, constant } of this.lakeFrustum.planes) {
+      if (constant + y*n.y + radius*Math.hypot(n.x,n.z) < 0) {
+        this.lastMirror = -Infinity;
+        return;
+      }
+    }
+    const R = this.look.renderer, e = this.eye, size = R.getDrawingBufferSize(this.mirrorSize);
+    const full = this.mirrorLevel === 2, scale = Math.min(full ? .5 : .30, (full ? 896 : 512) / Math.max(size.x, size.y, 1));
+    const w = Math.max(1, Math.round(size.x*scale)), h = Math.max(1, Math.round(size.y*scale));
+    const resized = this.rt.width !== w || this.rt.height !== h;
+    // Keep the old projection paired with its texture when reusing a frame.
+    const now = this.sim.time, moved = !cam.matrixWorld.equals(this.mirrorPose);
+    if (!resized && e.fov === cam.fov && e.aspect === cam.aspect && now >= this.lastMirror &&
+        now - this.lastMirror < (full ? (moved ? 0 : 1/30) : 1/20) - .0001) return;
+    if (resized) this.rt.setSize(w, h);
+    this.lastMirror = now;
+    this.mirrorPose.copy(cam.matrixWorld);
     e.fov = cam.fov; e.aspect = cam.aspect; e.near = 0.1; e.far = 60; e.updateProjectionMatrix(); const up = new THREE.Vector3(0, 1, 0).applyQuaternion(cam.quaternion), f = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion); e.position.set(cam.position.x, 2 * y - cam.position.y, cam.position.z); e.up.set(up.x, -up.y, up.z); e.lookAt(e.position.x + f.x, e.position.y - f.y, e.position.z + f.z); e.updateMatrixWorld(); e.matrixWorldInverse.copy(e.matrixWorld).invert();
     this.uRefl.value.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1).multiply(e.projectionMatrix).multiply(e.matrixWorldInverse);
-    const hide = [this.water, this.ground, this.grass, this.tiny, this.worms]; for (const o of hide) o.visible = o === this.worms; const auto = R.shadowMap.autoUpdate; R.shadowMap.autoUpdate = false; R.setRenderTarget(this.rt); R.render(this.scene, e); R.setRenderTarget(null); R.shadowMap.autoUpdate = auto; for (const o of hide) o.visible = true;
+    const hide = [this.water, this.ground, this.grass, this.tiny];
+    const visible = hide.map(o => o.visible), auto = R.shadowMap.autoUpdate, target = R.getRenderTarget();
+    try {
+      for (const o of hide) o.visible = false;
+      R.shadowMap.autoUpdate = false;
+      R.setRenderTarget(this.rt);
+      R.render(this.scene, e);
+    } finally {
+      R.setRenderTarget(target);
+      R.shadowMap.autoUpdate = auto;
+      hide.forEach((o, i) => { o.visible = visible[i]; });
+    }
   }
 
   // ---- the crystal lotus in the middle ----
@@ -270,7 +325,7 @@ export class Cave {
       this.lit[i] += ((f.done ? 1 : 0) - this.lit[i]) * (1 - Math.exp(-3 * dt)); this.stars.setMatrixAt(i, M.compose(V, q.setFromEuler(e.set(0, Math.atan2(this.look.camera.position.x - V.x, this.look.camera.position.z - V.z) + Math.sin(t * 1.1 + i) * 0.55, Math.sin(t * 0.8 + i) * 0.22)), S.set(k, k, k))); this.haloAt(this.starHalo[i], V, k * (2.5 + 0.35 * Math.sin(t * 3 + i))); }); this.stars.instanceMatrix.needsUpdate = true;
   }
   // called above ground, too
-  setCrown(t) { const s = this.sim, on = s.orbit > 0 && !s.trip; this.crown.visible = on; if (!on) return; const M = new THREE.Matrix4(), q = new THREE.Quaternion(), k = 0.42 * Math.min(1, s.orbit / 4), S = new THREE.Vector3(k, k, k), p = s.p; for (let i = 0; i < 5; i++) { const a = t * 1.5 + i / 5 * 6.2832; this.crown.setMatrixAt(i, M.compose(new THREE.Vector3(p.x + Math.cos(a) * 0.9, Math.max(p.y, -0.6) + 1.45 + Math.sin(t * 2.1 + i * 1.7) * 0.16, p.z + Math.sin(a) * 0.9), q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), -a + t), S)); if (Math.random() < 0.02) { const c = C(STAR[i]); this.look.bit(3, p.x + Math.cos(a) * 0.9, Math.max(p.y, -0.6) + 1.45, p.z + Math.sin(a) * 0.9, 0, -0.35, 0, 0.055, 1.1, c); } } this.crown.instanceMatrix.needsUpdate = true; }
+  setCrown(t) { if (!this.crown) return; const s = this.sim, on = s.orbit > 0 && !s.trip; this.crown.visible = on; if (!on) return; const M = new THREE.Matrix4(), q = new THREE.Quaternion(), k = 0.42 * Math.min(1, s.orbit / 4), S = new THREE.Vector3(k, k, k), p = s.p; for (let i = 0; i < 5; i++) { const a = t * 1.5 + i / 5 * 6.2832; this.crown.setMatrixAt(i, M.compose(new THREE.Vector3(p.x + Math.cos(a) * 0.9, Math.max(p.y, -0.6) + 1.45 + Math.sin(t * 2.1 + i * 1.7) * 0.16, p.z + Math.sin(a) * 0.9), q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), -a + t), S)); if (Math.random() < 0.02) { const c = C(STAR[i]); this.look.bit(3, p.x + Math.cos(a) * 0.9, Math.max(p.y, -0.6) + 1.45, p.z + Math.sin(a) * 0.9, 0, -0.35, 0, 0.055, 1.1, c); } } this.crown.instanceMatrix.needsUpdate = true; }
 
   // ---- soft light round everything that shines: flat discs that always face the viewer ----
   halo() {
@@ -283,11 +338,12 @@ export class Cave {
 
   // ---- coming and going ----
   enter(on) {
+    if (on) { this.prepare(); this.lastMirror = -Infinity; }
     const L = this.look, to = on ? this.scene : L.scene; this.on = on; uBelow.value = on ? 1 : 0; L.stage = on ? this.scene : null; for (const o of [...L.parts, L.blobs, L.threads, L.bitsMesh]) to.add(o); L.parts[0].material.envMapIntensity = on ? 0.10 : 0.6; for (const o of [L.goopMat, L.threadMat]) if (o) o.envMapIntensity = on ? 0.3 : 1.6;
     if (on) { this.fly.forEach(f => { f.t = -1; f.done = false; }); this.lit.fill(0); this.open = 0; this.U.uBloom.value = this.U.uFound.value = 0; this.U.uWave.value.z = -99; this.guideT = 6; this.last = uTime.value; }
   }
   happened(e) {
-    const s = this.sim, L = this.look; if (e.type === 'arrive') this.enter(true); if (e.type === 'back') this.enter(false); if (!this.on) return;
+    const s = this.sim, L = this.look; if (e.type === 'slip') this.warm(); if (e.type === 'arrive') this.enter(true); if (e.type === 'back') this.enter(false); if (!this.on) return;
     if (e.type === 'step' || e.type === 'thud' || e.type === 'land') { const v = this.U.uSteps.value[this.stepN = (this.stepN + 1) % 6]; v.set(e.x, e.z, s.time, 0); }
     if (e.type === 'thud') { const S = L.shades(e.pit.layers ? 'all' : 0); if (e.pit.grain) L.spray(0, 90, e.x, e.y + 0.05, e.z, 0.5, 1.4, 2.2, 0.036, 0.9, S); else for (let i = 0; i < 12; i++) { const a = i / 12 * 6.283; L.blob(e.x + Math.cos(a) * 0.4, e.y + 0.1, e.z + Math.sin(a) * 0.4, Math.cos(a) * 1.3, 1.5 + Math.random(), Math.sin(a) * 1.3, 0.05); } }
     if (e.type === 'stir') L.spray(3, 5, e.x, CAVE.lake.y + 0.04, e.z, 0.3, 0.5, 0.9, 0.034, 0.6, [C('#7ff4ff'), C('#4aa8ff')]); if (e.type === 'plash') L.spray(3, 40, e.x, CAVE.lake.y + 0.05, e.z, 0.35, 1.5, 2.6, 0.046, 0.9, [C('#9ff8ff'), C('#4aa8ff'), C('#ffffff')]);
@@ -303,13 +359,32 @@ export class Cave {
   }
   draw(dt) {
     const s = this.sim, p = s.p, t = s.time, L = this.look; this.U.uHer.value.set(p.x, p.y, p.z); this.sun.target.position.set(p.x, p.y, p.z); this.sun.position.set(p.x - 3, p.y + 9, p.z + 4);
-    const h = s.lake.h, g = s.glow.h, px = this.lakePx; for (let i = 0; i < h.length; i++) { px[i * 4] = clamp(128 + h[i] * 600, 0, 255); px[i * 4 + 1] = Math.min(255, g[i] * 255); } this.lakeTex.needsUpdate = true;
+    const h = s.lake.h, g = s.glow.h, px = this.lakePx; for (let i = 0; i < h.length; i++) { px[i * 2] = clamp(128 + h[i] * 600, 0, 255); px[i * 2 + 1] = Math.min(255, g[i] * 255); } this.lakeTex.needsUpdate = true;
     for (const q of this.springs) { const n = Math.max(1, Math.ceil(dt / 0.01)); for (let i = 0; i < n; i++) { q.v += (-q.k * 260 - q.v * 11) * dt / n; q.k += q.v * dt / n; } const k = clamp(q.k, -0.55, 0.5); q.top.position.y = q.y0 + k * 0.42; q.top.scale.y = q.s0 * (1 + k * 0.5); q.top.scale.x = q.top.scale.z = q.s0 / 0.72 * 1.06 * (1 - k * 0.12); }
     { const T = s.trip, f = this.U.uFound, to = T ? 1 - T.left / 5 : 0; f.value += (to - f.value) * (1 - Math.exp(-0.9 * dt)); } this.drift(t); this.setStars(dt, t); this.setLotus(dt); this.guide(dt);
     for (const k of ['sand', 'rainbow', 'honey']) if (Math.random() < dt * (k === 'honey' ? 1.6 : 34)) { const q = CAVE.holes[k], a = Math.random() * 6.283, r = 0.3; if (k === 'honey') L.blob(q.x + Math.cos(a) * 0.25, 1.3, q.z + Math.sin(a) * 0.25, Math.cos(a) * 0.3, 0.4, Math.sin(a) * 0.3, 0.03); else { const S = L.shades(k === 'rainbow' ? 'all' : Math.sin(a + 1) > 0 ? 1 : 0); L.bit(0, q.x + Math.cos(a) * r, 0.75, q.z + Math.sin(a) * r, Math.cos(a) * 0.9, 0.9 + Math.random(), Math.sin(a) * 0.9, 0.034, 0.9, S[Math.random() * S.length | 0]); } }
     // her own light: what falls on her from all the lamps, and from which side
     const l = this.lightAt(p.x, p.y + 0.9, p.z), H = L.her, soft = v => 0.95 * v / (0.75 + v); H.uCaveC.value.setRGB(soft(l[0]) + 0.10, soft(l[1]) + 0.10, soft(l[2]) + 0.15).addScalar(this.U.uBloom.value * 0.32 * step(6, 0, Math.hypot(p.x, p.z))); H.uCaveD.value.set(l[3], l[4], l[5]).transformDirection(L.camera.matrixWorldInverse); if (this.uMirror.value) this.reflect(L.camera);
   }
-  // get everything ready before she first falls in, so that the picture doesn't stop when she does
-  warm() { const R = this.look.renderer; return R.compileAsync ? R.compileAsync(this.scene, this.look.camera).catch(() => {}) : Promise.resolve(); }
+  // main calls this after the meadow appears. An early descent can safely
+  // drain the remaining queue on arrival without duplicating any geometry.
+  warm() {
+    if (this.warming) return this.warming;
+    const idle = globalThis.requestIdleCallback
+      ? fn => globalThis.requestIdleCallback(fn, { timeout: 100 })
+      : fn => setTimeout(fn, 16);
+    this.warming = new Promise((resolve, reject) => {
+      const next = () => {
+        try {
+          if (!this.jobs.length) return resolve();
+          this.jobs.shift().call(this);
+          if (this.jobs.length) return idle(next);
+          const R = this.look.renderer;
+          resolve(R.compileAsync?.(this.scene, this.look.camera).catch(() => {}));
+        } catch (error) { reject(error); }
+      };
+      idle(next);
+    });
+    return this.warming;
+  }
 }
