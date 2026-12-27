@@ -42,6 +42,10 @@ export const T = {
   shotLand: 7.6,       // she never hits a pool faster than this, or she would go straight under (m/s)
   aimFor: 10,          // it goes off by itself after this long (s)
 
+  // the cave
+  caveHelp: 100,       // after this long the stars she hasn't found come to her, one by one (s)
+  orbit: 90,           // how long the stars go with her when she is back (s)
+
   // water
   swimSpeed: 2.7,
   floatDepth: PAINTED ? 1.08 : 1.3,     // she floats with this much of her under water (m)

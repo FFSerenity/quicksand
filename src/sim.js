@@ -1,15 +1,21 @@
 // What happens in the game, with no drawing and no sound: test/play.mjs plays this same code in Node.
 // step(dt, input) moves everything on; what happened comes back in this.events for the pictures and the sound to follow.
 import { T, BODY_H, BODY_R } from './config.js';
-import { PITS, POOL, HOUSE, AIMS, MIDDLE, PLAY_R, SPAWN, SOLIDS, pitAt, sandInside, poolInside, groundHeight } from './world.js';
+import { PITS, POOL, HOUSE, AIMS, CAVE, MIDDLE, PLAY_R, SPAWN, SOLIDS, pitAt, sandInside, poolInside, groundHeight } from './world.js';
 import { Field } from './field.js';
 import { Coat, Pose, PART, RGB } from './body.js';
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v)), lerp = (a, b, t) => a + (b - a) * t;
 export function seeded(a) { return () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 
+// The two places she can be in. out(x, z): how far outside of it a point is.
+const MEADOW = { pitAt, poolInside, ground: groundHeight, solids: SOLIDS, out: (x, z) => Math.hypot(x - MIDDLE.x, z - MIDDLE.z) - PLAY_R };
+const BELOW = CAVE && { pitAt: () => null, poolInside: () => -9, ground: CAVE.ground, solids: CAVE.solids, out: (x, z) => 0.8 - CAVE.inside(x, z) };
+
 export class Sim {
   constructor(seed = 7) {
+    this.place = MEADOW; this.trip = null; this.orbit = 0;      // trip: what is going on in the cave, or on the way there and back
+    if (CAVE) { this.lake = new Field(0, 0, CAVE.lake.r, 72, CAVE.lake.inside); this.glow = new Field(0, 0, CAVE.lake.r, 72, CAVE.lake.inside); }      // its water: the ripples, and the light she stirs up in it
     this.rnd = seeded(seed);
     this.goo = Object.fromEntries(PITS.map(p => [p.kind, new Field(p.x, p.z, 5.2, 100, p.inside)]));      // the surface of the honey and of the sands
     this.water = new Field(POOL.x, POOL.z, 4.6, 72, poolInside);
@@ -22,15 +28,16 @@ export class Sim {
     this.waterAt = (x, z) => POOL.y + this.water.sample(x, z);
     this.pose.update(1 / 60, this.body()); this.coat.update(0, this.pose.mats, {}, T, 0);
   }
-  body() { const p = this.p; return { x: p.x, y: p.y + this.lag, z: p.z, yaw: p.yaw, speed: Math.hypot(p.vx, p.vz), vy: p.vy, goo: p.goo, water: p.water, grounded: p.grounded, spit: p.spit || !!this.cannon, tilt: this.tilt || 0 }; }
+  get below() { return this.place === BELOW; }
+  body() { const p = this.p; return { x: p.x, y: p.y + this.lag, z: p.z, yaw: p.yaw, speed: Math.hypot(p.vx, p.vz), vy: p.vy, goo: p.goo, water: p.water, grounded: p.grounded, spit: p.spit || !!this.cannon || !!this.trip && this.trip.phase !== 'in', tilt: this.tilt || 0 }; }
   emit(type, data) { this.events.push({ type, x: this.p.x, y: this.p.y, z: this.p.z, ...data }); }
 
   // Can she stand at (x, z), coming from height y? Looks a body's width ahead, so she stops at a wall instead of in it.
   blocked(x, z, dx, dz, up) {
     const p = this.p, l = Math.hypot(dx, dz) || 1, ax = x + dx / l * BODY_R, az = z + dz / l * BODY_R;
-    if (Math.hypot(x - MIDDLE.x, z - MIDDLE.z) > PLAY_R) return Math.hypot(x - MIDDLE.x, z - MIDDLE.z) > Math.hypot(p.x - MIDDLE.x, p.z - MIDDLE.z);
-    if (Math.max(groundHeight(x, z), groundHeight(ax, az)) > p.y + up) return true;
-    for (const s of SOLIDS) {
+    const out = this.place.out(x, z); if (out > 0) return out > this.place.out(p.x, p.z);
+    if (Math.max(this.place.ground(x, z), this.place.ground(ax, az)) > p.y + up) return true;
+    for (const s of this.place.solids) {
       const q = Math.hypot(x - s.x, z - s.z), was = Math.hypot(p.x - s.x, p.z - s.z);
       if (q < s.r + BODY_R && q < was && p.y < s.h - 0.02) return true;
     }
@@ -51,8 +58,10 @@ export class Sim {
   step(dt, input) {
     this.events.length = 0;
     this.time += dt; this.hatchT = Math.max(0, this.hatchT - dt);
+    this.orbit = Math.max(0, this.orbit - dt);
     if (this.cannon) return this.ride(dt, input);
-    const p = this.p, pit = pitAt(p.x, p.z), inPool = poolInside(p.x, p.z) > 0, G = pit ? T[pit.kind] : null;
+    if (this.trip && this.trip.phase !== 'in') return this.travel(dt);
+    const { pitAt, poolInside, ground: groundHeight } = this.place, p = this.p, pit = pitAt(p.x, p.z), inPool = poolInside(p.x, p.z) > 0, wasY = p.y, G = pit ? T[pit.kind] : null;
     const wasGoo = p.goo, wasKind = p.kind, wasWater = p.water, wasVy = p.vy, wasGround = p.grounded;
     p.goo = pit && !p.spit ? Math.max(0, pit.level(p.x, p.z) - p.y) : 0; p.kind = p.goo > 0 ? pit.kind : null;
     p.water = inPool ? Math.max(0, POOL.y - p.y) : 0;
@@ -149,7 +158,7 @@ export class Sim {
         this.bubbleT = 0.35 + this.rnd() * 0.45; const a = this.rnd() * 6.28, r = this.rnd() * 0.3, bx = p.x + Math.cos(a) * r, bz = p.z + Math.sin(a) * r;
         this.goo[p.kind].add(bx, bz, 0.34, 0.16); this.emit('bubble', { x: bx, z: bz, y: at.level(bx, bz), pit: at, kind: p.kind });
       }
-      if (this.underT > T.burpAfter) this.burp();
+      if (this.underT > T.burpAfter) CAVE ? this.descend(at) : this.burp();
     } else this.underT = 0;
 
     // the surface round her: it sags as she sinks, bulges as she heaves, and slowly closes up again
@@ -170,16 +179,17 @@ export class Sim {
     }
 
     // steps
-    if (p.grounded && moving > 0.6) { this.stepD += moving * dt; if (this.stepD > 1.05) { this.stepD = 0; this.emit('step', { wet: p.water > 0.02, sandy: sandInside(p.x, p.z) > -1.1 || poolInside(p.x, p.z) > -0.6, honey: this.coat.sticky > 0.03 }); } }
+    if (p.grounded && moving > 0.6) { this.stepD += moving * dt; if (this.stepD > 1.05) { this.stepD = 0; this.emit('step', { wet: p.water > 0.02 || !!this.trip && CAVE.lake.inside(p.x, p.z) > 0.1, cave: !!this.trip, sandy: sandInside(p.x, p.z) > -1.1 || poolInside(p.x, p.z) > -0.6, honey: this.coat.sticky > 0.03 }); } }
     if (p.goo > 0.15 && moving > 0.15) { this.stepD += dt; if (this.stepD > 0.55) { this.stepD = 0; this.emit('wade', { deep: clamp(p.goo / BODY_H, 0, 1), pit: at, kind: p.kind }); } }
     // coloured footprints: her first steps on dry ground after a dip
     if (p.goo > 0) this.tracks = 18; else if (p.water > 0.1) this.tracks = 0;
-    if (this.tracks > 0 && p.grounded && !at && (this.trackD += moving * dt) > 0.42) { this.trackD = 0; this.print(); }
+    if (this.trip) this.tracks = 0; if (this.tracks > 0 && p.grounded && !at && (this.trackD += moving * dt) > 0.42) { this.trackD = 0; this.print(); }
     // away from the pool for a moment: whatever she sticks in next starts from its top layer again
-    if (p.goo > 0) this.away = 0; else if (!at && (this.away += dt) > 0.4 && this.away - dt <= 0.4) this.coat.forget();
+    if (p.goo > 0 || this.trip) this.away = 0; else if (!at && (this.away += dt) > 0.4 && this.away - dt <= 0.4) this.coat.forget();
 
     this.dress(dt, at, moving, under);
     // onto the hatch in front of the steam house, and in she goes
+    if (this.trip) { if (this.trip.phase === 'in') this.explore(dt, wasY, moving); return this.events; }
     if (HOUSE && p.grounded && !p.spit && !this.hatchT && Math.hypot(p.x - HOUSE.hatch.x, p.z - HOUSE.hatch.z) < HOUSE.hatch.r) { this.cannon = { phase: 'in', t: 0, x: p.x, z: p.z, target: this.lastAim || PITS[0] }; this.coat.forget(); p.vx = p.vz = p.vy = 0; p.grounded = false; this.emit('suck', {}); }
     return this.events;
   }
@@ -205,6 +215,33 @@ export class Sim {
     if (this.dirty && messy < 0.004 && p.water < 1.5) { this.dirty = false; this.happy = 2; this.emit('clean', {}); }
     this.mood = under || p.water > BODY_H - 0.1 ? 'shut' : p.spit || p.goo > 0.55 || (this.air > 0.35 && p.vy < -3) ? 'oh' : this.happy > 0 || p.water > 0.4 ? 'happy' : 'calm';
   }
+
+  // ---- the cave: down through the bottom of a pool, five stars to find, and up again on the light of the lotus ----
+  descend(from) { if (this.trip) return; this.trip = { phase: 'slip', t: 0, from, got: CAVE.stars.map(() => false), left: CAVE.stars.length, open: false, since: 0, next: 0 }; this.underT = 0; this.emit('slip', { pit: from, kind: from.kind }); }
+  travel(dt) {
+    const c = this.trip, p = this.p, was = c.t; c.t += dt; p.goo = p.water = 0; p.kind = null; p.grounded = false; p.vx = p.vz = 0; const at = s => was < s && c.t >= s;
+    if (c.phase === 'slip') {                             // through the floor of the pool, in the dark
+      p.vy = -0.9; p.y += p.vy * dt; if (at(0.25)) this.emit('veil', { on: true }); if (c.t > 0.8) { const h = CAVE.holes[c.from.kind]; this.place = BELOW; p.x = h.x; p.z = h.z; p.y = CAVE.ceiling(h.x, h.z) - 1.2; p.yaw = Math.atan2(-h.x, -h.z); this.lag = 0; c.phase = 'fall'; c.t = 0; this.emit('arrive', { pit: c.from }); this.emit('veil', { on: false }); }
+    } else if (c.phase === 'fall') {                      // down with the stream that comes through the roof, slower than a stone
+      p.vy += (-4.2 - p.vy) * (1 - Math.exp(-2.5 * dt)); p.y += p.vy * dt; const g = CAVE.ground(p.x, p.z); if (p.y <= g) { p.y = g; p.vy = 0; p.grounded = true; c.phase = 'in'; c.t = 0; this.happy = 2; this.pose.kick(-1.8); this.emit('thud', { pit: c.from }); }
+    } else {                                              // up the column of light, turning
+      const k = 1 - Math.exp(-6 * dt); p.x += -p.x * k; p.z += -p.z * k; p.vy = Math.min(9, p.vy + 7 * dt); p.y += p.vy * dt; p.yaw += dt * Math.min(9, 2 + c.t * 5); this.happy = 1; if (at(1.35)) this.emit('veil', { on: true, light: true });
+      if (c.t > 1.9) { const q = c.from; this.place = MEADOW; p.x = q.x; p.z = q.z; p.y = q.level(q.x, q.z) - BODY_H; this.trip = null; this.orbit = T.orbit; this.emit('back', { pit: q }); this.emit('veil', { on: false }); this.burp(); }
+    }
+    this.dress(dt, null, 0, false); this.ripples(dt); if (c.phase !== 'in') this.mood = c.phase === 'lift' ? 'happy' : c.phase === 'fall' ? 'oh' : 'shut'; return this.events;
+  }
+  ripples(dt) { this.lake.ripple(dt, 2.2, 0.8); this.glow.ooze(dt, 0.05, 0.75); }
+  explore(dt, wasY, moving) {
+    const c = this.trip, p = this.p, wet = CAVE.lake.inside(p.x, p.z) > 0.05 && p.y < 0.02; c.since += dt;
+    CAVE.caps.forEach((m, i) => { if (p.vy <= 0 && wasY >= m.h - 0.03 && p.y <= m.h + 0.02 && Math.hypot(p.x - m.x, p.z - m.z) < m.r) { p.y = m.h; p.vy = m.up; p.grounded = false; this.coyote = 0; this.want = 0; this.pose.kick(2.6); this.happy = 1; this.emit('boing', { i }); } });
+    if (wet && moving > 0.3) { this.glow.add(p.x, p.z, 0.75, dt * (0.6 + moving * 0.9)); for (let i = 0; i < this.glow.h.length; i++) if (this.glow.h[i] > 1) this.glow.h[i] = 1; this.stirred += dt * moving; if (this.stirred > 0.45) { this.stirred = 0; this.lake.add(p.x, p.z, 0.5, -0.045); this.emit('stir', {}); } }
+    if (wet && p.grounded && wasY > p.y + 0.02 && !this.wasWet) { this.lake.add(p.x, p.z, 0.9, -0.16); this.glow.add(p.x, p.z, 1.5, 0.9); this.emit('plash', {}); } this.wasWet = wet && p.grounded;
+    CAVE.stars.forEach((s, i) => { if (!c.got[i] && Math.hypot(p.x - s.x, p.y + 0.9 - s.y, p.z - s.z) < 1.25) this.take(i); });
+    if (!c.open && c.since > T.caveHelp && (c.next -= dt) < 0) { c.next = 3; this.take(c.got.indexOf(false)); }
+    if (c.open && (c.bloom += dt) > 1.6 && Math.hypot(p.x, p.z) < 1.15 && p.grounded) { c.phase = 'lift'; c.t = 0; p.vy = 1; p.grounded = false; this.emit('lift', {}); }
+    this.ripples(dt);
+  }
+  take(i) { const c = this.trip; if (i < 0 || c.got[i]) return; c.got[i] = true; c.left--; this.happy = 1.6; this.emit('star', { i, left: c.left, sx: CAVE.stars[i].x, sy: CAVE.stars[i].y, sz: CAVE.stars[i].z }); if (!c.left) { c.open = true; c.bloom = 0; this.emit('bloom', {}); } }
 
   // ---- the cannon: in at the hatch, up the pipe, a look round from the chimney, and off ----
   // input.pick: 1 for the next pool to the right, -1 to the left; input.aim: a pool by name ('water' for the pool of water)

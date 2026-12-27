@@ -6,6 +6,7 @@ import { HONEY, SAND, RAINBOW, POOL, HOUSE, HUES, MIDDLE, PLAY_R, TREES, ROCKS, 
 import { PARTS, PART, FACES, ATLAS, skinAt } from './body.js';
 import { seeded } from './sim.js';
 import { SteamHouse } from './steamhouse.js';
+import { Cave } from './cave.js';
 
 const lerp = (a, b, t) => a + (b - a) * t, clamp = (v, a, b) => Math.min(b, Math.max(a, v)), step = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 const HAZE = '#bfdcea';
@@ -36,8 +37,8 @@ export class Painted extends Look {
         float way = smoothstep(.25, .75, vWay + (nB.r - .5) * .5); grass = mix(grass, mix(${glsl('#b98d5c')}, ${glsl('#dcb987')}, nB.g) * (.85 + .3 * nC.r), way);`; }
   height(x, z) { return Math.hypot(x - MIDDLE.x, z - MIDDLE.z) > PLAY_R + 0.4 ? groundHeight(x, z) : 0; }
 
-  constructor(canvas, sim) { super(canvas, sim); this.steam = new SteamHouse(this); }
-  happened(e) { super.happened(e); if (this.steam) this.steam.happened(e); }
+  constructor(canvas, sim) { super(canvas, sim); this.steam = new SteamHouse(this); this.cave = new Cave(this); }
+  happened(e) { if (e.type === 'arrive') this.cave.happened(e); super.happened(e); if (e.type !== 'arrive') this.cave.happened(e); this.steam.happened(e); }
 
   // ---- the sky ----
   sky() {
@@ -207,9 +208,15 @@ export class Painted extends Look {
   bees() { this.beeShape = new THREE.SphereGeometry(0.62, 12, 9); super.bees(); }
 
   // ---- the girl ----
-  get glow() { return 'float rim = pow(1. - clamp(dot(normal, normalize(vViewPosition)), 0., 1.), 3.); outgoingLight += diffuseColor.rgb * (vec3(.13, .14, .17) + vec3(1., .93, .8) * rim * .55); '; }
+  // By day she keeps a little light of her own. In the cave she is lit by what glows round her, and the sand and honey on her glow themselves.
+  get herLight() { return this.her ||= { uCaveC: { value: new THREE.Color() }, uCaveD: { value: new THREE.Vector3(0, 1, 0) } }; }
+  get glow() { return `float rim = pow(1. - clamp(dot(normal, normalize(vViewPosition)), 0., 1.), 3.);
+        if (uBelow < .5) outgoingLight += diffuseColor.rgb * (vec3(.13, .14, .17) + vec3(1., .93, .8) * rim * .55);
+        else { float w = dot(normal, uCaveD) * .5 + .5; outgoingLight = outgoingLight * .55 + diffuseColor.rgb * uCaveC * (.30 + 1.15 * w * w) + (uCaveC * .6 + vec3(.10, .22, .34)) * rim * .8;
+          vec3 own = mix(vec3(.62, .40, .16) * .55, pow(ti.rgb, vec3(2.2)) * .95, ti.a); outgoingLight += own * gCov * (1. - gHon) * (.42 + .75 * smoothstep(.55, .95, gG2.b)) + vec3(1., .52, .07) * gHon * (.30 + .25 * smoothstep(.2, 1.2, gH)); }
+        `; }
   // The hair is a shell; in front, below the line of her fringe, it is left out. Two waves make the strands, and at the sides it reaches down past her cheeks.
-  get cut() { return ['attribute float aHair; varying vec4 vLock;', 'vLock = vec4(position, aHair);', 'varying vec4 vLock;', `
+  get cut() { return ['attribute float aHair; varying vec4 vLock;', 'vLock = vec4(position, aHair);', 'varying vec4 vLock; uniform vec3 uCaveC; uniform vec3 uCaveD;', `
         if (vLock.w > .5 && vLock.z > .02) { float ax = abs(vLock.x), x = vLock.x, line = .015 + .042 * cos(x * 13. + .9) + .020 * abs(sin(x * 27. + .6)) - smoothstep(.185, .285, ax) * .36; if (vLock.y < line) discard; }`]; }
   girl() { super.girl(); this.parts[PART.hair].castShadow = false; }      // (its shadow would not have the opening, and would fall on her face)
 
@@ -260,9 +267,11 @@ export class Painted extends Look {
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('aCoat', new THREE.Float32BufferAttribute(cu, 2)); g.setAttribute('aHair', new THREE.Float32BufferAttribute(new Float32Array(pos.length / 3).fill(p.name === 'hair' ? 1 : 0), 1)); g.setIndex(idx); return g;
   }
 
-  lighten() { if (this.lush < 0.5) return false; this.lush *= 0.72; return true; }
+  lighten() { if (this.cave.on) { const on = this.cave.uMirror.value; this.cave.uMirror.value = 0; return !!on; } if (this.lush < 0.5) return false; this.lush *= 0.72; return true; }
 
   draw(dt, cam) {
+    if (this.cave.on) { this.camera.position.copy(cam.pos); this.camera.lookAt(cam.at); this.camera.updateMatrixWorld(); for (const m of this.parts) m.visible = true; this.cave.draw(dt); return super.draw(dt, cam); }
+    this.cave.setCrown(this.sim.time);
     const p = this.sim.p, t = this.sim.time; this.uWho.value.set(p.x, p.y, p.z);
     for (const q of this.patches) { const d = Math.hypot(q.at.x - cam.pos.x, q.at.z - cam.pos.z); q.m.count = Math.ceil(q.all * this.lush * clamp(1.25 - d / q.far, 0.3, 1)); }
     for (const b of this.balloons) { const { y, x, n } = b.userData; b.position.y = y + Math.sin(t * 0.25 + n * 2) * 0.7; b.position.x = x + Math.sin(t * 0.03 + n) * 5; b.rotation.y = t * 0.03 + n; }

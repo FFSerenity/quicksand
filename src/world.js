@@ -65,6 +65,28 @@ export const HOUSE = PAINTED ? (() => {
 // What the cannon can be pointed at, from left to right as she sees it from up there
 export const AIMS = HOUSE ? [...PITS, POOL].sort((a, b) => Math.atan2(b.x - HOUSE.mouth.x, b.z - HOUSE.mouth.z) - Math.atan2(a.x - HOUSE.mouth.x, a.z - HOUSE.mouth.z)) : [];
 
+// The glowing cave under the pools (painted look only). It is a place of its own, with its own middle at 0, 0.
+export const CAVE = PAINTED ? (() => {
+  const wall = a => 12.6 + 0.9 * Math.sin(2 * a + 0.6) + 0.55 * Math.sin(5 * a + 2) + 0.35 * Math.sin(9 * a), inside = (x, z) => wall(Math.atan2(z, x)) - Math.hypot(x, z);
+  const shore = a => 5.1 + 0.45 * Math.sin(3 * a + 1) + 0.22 * Math.sin(5 * a + 0.4), lake = { y: -0.07, r: 5.7, inside: (x, z) => shore(Math.atan2(z, x)) - Math.hypot(x, z) };
+  const ceiling = (x, z) => { const q = Math.min(1, Math.hypot(x, z) / wall(Math.atan2(z, x))); return 10.8 * Math.pow(1 - q ** 4, 0.6); };
+  // where each pool comes through the roof, and the heap of it underneath
+  const holes = { honey: { x: -6.5, z: 4.1 }, sand: { x: 6.8, z: 3.7 }, rainbow: { x: 0.9, z: -7.7 } };
+  // springy mushrooms: h how high the cap is, up how hard it throws her
+  const caps = [{ x: -5.5, z: -6.2, r: 0.95, h: 0.7, up: 9.6 }, { x: 6.5, z: -4.5, r: 0.92, h: 0.7, up: 9.4 }, { x: 8.5, z: -5.9, r: 1.25, h: 1.9, up: 10.2 }];
+  const stars = [{ x: 0.4, y: 1.0, z: 8.4 }, { x: -9.5, y: 1.0, z: -1.7 }, { x: -5.5, y: 3.7, z: -6.2 }, { x: 3.3, y: 0.95, z: 2.5 }, { x: 8.5, y: 5.0, z: -5.9 }];
+  const crystals = [[-10.9, -3.6, 1.25], [-11.0, 0.5, 1.1], [-8.9, 8.3, 1.2], [-3.4, 10.9, 0.95], [3.9, 10.8, 1.2], [10.9, 5.6, 1.1], [11.4, -1.2, 1.35], [5.2, -10.2, 1.1], [-2.6, -10.9, 1.3], [-8.0, -9.0, 1.0]].map(([x, z, s]) => ({ x, z, s, r: 0.62 * s, h: 2 }));
+  const shrooms = [[-10.4, 4.0, 3.6], [-6.2, 9.8, 4.4], [7.3, 9.0, 4.0], [11.0, 2.2, 3.2], [10.6, -5.9, 5.6], [2.6, -11.4, 4.8], [-5.6, -9.7, 4.2], [-9.4, -6.0, 3.4]].map(([x, z, h]) => ({ x, z, h, r: 0.2 }));
+  const ground = (x, z) => {
+    const d = Math.hypot(x, z), l = lake.inside(x, z), w = inside(x, z); let y = 0.05 * Math.sin(x * 0.9 + z * 0.4) * Math.cos(z * 0.8 - x * 0.3) + 0.9 * smooth(1.5, -0.4, w);
+    if (l > 0) y = y * smooth(1, 0, l) - 0.34 * smooth(0, 1.1, l); if (d < 2) y += 0.46 * smooth(1.95, 1.25, d);
+    for (const k in holes) { const q = Math.hypot(x - holes[k].x, z - holes[k].z) / 1.7; if (q < 1) y += 0.62 * (1 - q * q) ** 2; } return y;
+  };
+  return { inside, lake, ceiling, holes, caps, stars, crystals, shrooms, ground, wall, solids: [...crystals, ...shrooms, ...caps.map(c => ({ x: c.x, z: c.z, r: c.r * 0.82, h: c.h }))],
+    // may the camera be here?
+    shut: (x, y, z) => inside(x, z) < 1.75 || y < ground(x, z) + 0.4 || y > ceiling(x, z) - 1.9 || crystals.some(q => y < 2.4 * q.s && Math.hypot(x - q.x, z - q.z) < q.s) || caps.some(q => y < q.h + 0.8 && y > q.h - 0.7 && Math.hypot(x - q.x, z - q.z) < q.r + 0.3) };
+})() : null;
+
 // Things she can't walk through
 export const TREES = [
   ...(PAINTED ? [{ x: -8.4, z: -3.2, h: 3.4, s: 1.15 }, { x: 1.6, z: -14.6, h: 2.8, s: 1.0 }] : [{ x: -3.9, z: -7.2, h: 3.4, s: 1.15 }, { x: 0.2, z: -12.6, h: 2.8, s: 1.0 }]), PAINTED ? { x: 9.6, z: -14.9, h: 3.2, s: 1.1 } : { x: 14.6, z: -9.6, h: 3.2, s: 1.1 },

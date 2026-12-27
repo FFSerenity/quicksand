@@ -4,7 +4,7 @@ import { spawn } from 'child_process';
 import { availableParallelism } from 'os';
 import { Sim, seeded } from '../src/sim.js';
 import { BODY_H } from '../src/config.js';
-import { HONEY, SAND, RAINBOW, PITS, POOL, HOUSE, AIMS, HUES, PLAIN, PURPLE, PINK, ORANGE, YELLOW, BLUE, MIDDLE, PLAY_R, SPAWN, pitAt, poolInside, groundHeight } from '../src/world.js';
+import { HONEY, SAND, RAINBOW, PITS, POOL, HOUSE, CAVE, AIMS, HUES, PLAIN, PURPLE, PINK, ORANGE, YELLOW, BLUE, MIDDLE, PLAY_R, SPAWN, pitAt, poolInside, groundHeight } from '../src/world.js';
 import { PART, SHOULDER, RGB } from '../src/body.js';
 
 let bad = 0; const ok = (c, m) => { console.log((c ? '  ok   ' : '  FAIL ') + m); if (!c) bad++; };
@@ -25,7 +25,9 @@ class Bot {
   }
   count(e) { return this.seen[e] || 0; }
 }
-const onLand = s => s.p.grounded && !pitAt(s.p.x, s.p.z) && poolInside(s.p.x, s.p.z) < 0;
+// sunk to the bottom without a jump: spat out on the bank, or (painted look) down into the cave. This finds all the stars and comes back up, as a player would in the end.
+const through = (b, sec = 20) => { let t = 0; const n = b.count('burp'); while (t < sec && b.count('burp') === n) { b.step({}); t += b.dt; if (b.s.trip && b.s.trip.phase === 'in') { if (!b.s.trip.open) for (let i = 0; i < 5; i++) b.s.take(i); Object.assign(b.s.p, { x: 0.2, z: 0.2, y: CAVE.ground(0.2, 0.2), grounded: true }); } } while (t < sec && !onLand(b.s)) { b.step({}); t += b.dt; } return onLand(b.s) ? t : null; };
+const onLand = s => !s.trip && s.p.grounded && !pitAt(s.p.x, s.p.z) && poolInside(s.p.x, s.p.z) < 0;
 // a place on dry ground, a few steps from a pool
 const bank = pit => { for (let a = 0; a < 6.28; a += 0.1) { const x = pit.x + Math.sin(a) * (pit.r + 1.4), z = pit.z + Math.cos(a) * (pit.r + 1.4); if (!pitAt(x, z) && poolInside(x, z) < -0.5 && groundHeight(x, z) === 0 && Math.hypot(x - MIDDLE.x, z - MIDDLE.z) < PLAY_R - 1) return { x, z }; } };
 // put her into a pool, d deep, dx and dz from its middle
@@ -84,16 +86,16 @@ JOBS['6.' + K] = () => {
 console.log(`6. Going right under the ${K} without jumping`);
 let slow = 0, into = 0; for (let i = 0; i < 14; i++) {
   const a = i / 14 * 6.28, r = (i % 4) * (pit.r - 1.1) / 3, b = new Bot({ at: sunk(pit, 1.6, Math.sin(a) * r, Math.cos(a) * r) });
-  const t = b.run(20, { until: s => b.count('burp') && onLand(s) }); slow = Math.max(slow, t ?? 99); b.run(0.5); if (!onLand(b.s)) into++;
+  const t = through(b); slow = Math.max(slow, t ?? 99); b.run(0.5); if (!onLand(b.s)) into++;
   if (i === 0) { ok(cov(b.s.coat) > 0.97, `she comes out ${both} all over (${f(cov(b.s.coat) * 100, 0)}%)`); ok(b.count('bubble') > 3, `with ${b.count('bubble')} bubbles first`); }
 }
-ok(slow < 12, `14 starting places: spat out on the bank after ${f(slow, 1)} s at the slowest`); ok(into === 0, 'and never into the other pool or the water');
+ok(slow < (CAVE ? 16 : 12), `14 starting places: back on the bank after ${f(slow, 1)} s at the slowest`); ok(into === 0, 'and never into the other pool or the water');
 };
 }
 
 for (const pit of PITS) JOBS['7.' + pit.kind] = () => {
 console.log(`7. ${pit.kind} stays on until it is washed off`);
-  const K = pit.grain ? 'sand' : 'honey', b = new Bot({ at: sunk(pit, 1.75) }), c = b.s.coat; b.run(20, { until: s => b.count('burp') && onLand(s) });
+  const K = pit.grain ? 'sand' : 'honey', b = new Bot({ at: sunk(pit, 1.75) }), c = b.s.coat; through(b);
   const c0 = c.coverage(null, K); b.run(30); ok(Math.abs(c.coverage(null, K) - c0) < 0.02, `30 s on the grass: still on ${f(c.coverage(null, K) * 100, 0)}% of her`);
   if (K === 'sand') { let wet = 0; for (const w of c.wet) wet += w; ok(wet / c.n < 0.01, 'and the sand has dried'); ok(b.count('drip') === 0, 'sand does not drip'); }
   else { ok(b.count('drip') > 15, `honey drips off her: ${b.count('drip')} drops`); const n = b.count('drip'); b.run(20); ok(b.count('drip') - n < 6, `and stops when only a film is left (${b.count('drip') - n} more in the next 20 s)`); let m = 0; c.honey.forEach(v => m = Math.max(m, v)); ok(m < 1.5, `never thicker than ${f(m)}`); }
@@ -109,8 +111,8 @@ console.log(`7. ${pit.kind} stays on until it is washed off`);
 JOBS['7.both'] = () => {
 console.log('7. Honey first, then sand; sand first, then honey');
   const avg = a => a.reduce((x, y) => x + y, 0) / a.length;
-  { const b = new Bot({ at: sunk(HONEY, 1.75) }), c = b.s.coat; b.run(20, { until: s => b.count('burp') && onLand(s) }); b.run(6); const h0 = avg(c.honey); Object.assign(b.s.p, sunk(SAND, 1.75), { vx: 0, vz: 0, vy: 0, spit: false }); b.run(20, { until: s => b.count('burp') > 1 && onLand(s) }); ok(c.coverage(null, 'sand') > 0.97 && avg(c.honey) < h0, `sand covers the honey, and soaks some of it up (${f(h0)} -> ${f(avg(c.honey))})`); const thick = avg(c.sand); const q = new Bot({ at: sunk(SAND, 1.75) }); q.run(20, { until: s => q.count('burp') && onLand(s) }); ok(thick > avg(q.s.coat.sand) + 0.02, `and sticks thicker than on dry skin (${f(thick)} against ${f(avg(q.s.coat.sand))})`); }
-  { const b = new Bot({ at: sunk(SAND, 1.75) }), c = b.s.coat; b.run(20, { until: s => b.count('burp') && onLand(s) }); Object.assign(b.s.p, sunk(HONEY, 1.75), { vx: 0, vz: 0, vy: 0, spit: false }); b.run(20, { until: s => b.count('burp') > 1 && onLand(s) }); ok(c.coverage(null, 'honey') > 0.97 && c.coverage(null, 'sand') > 0.9, 'honey goes over the sand, and the grains stay in it'); }
+  { const b = new Bot({ at: sunk(HONEY, 1.75) }), c = b.s.coat; through(b); b.run(6); const h0 = avg(c.honey); Object.assign(b.s.p, sunk(SAND, 1.75), { vx: 0, vz: 0, vy: 0, spit: false }); through(b); ok(c.coverage(null, 'sand') > 0.97 && avg(c.honey) < h0, `sand covers the honey, and soaks some of it up (${f(h0)} -> ${f(avg(c.honey))})`); const thick = avg(c.sand); const q = new Bot({ at: sunk(SAND, 1.75) }); through(q); ok(thick > avg(q.s.coat.sand) + 0.02, `and sticks thicker than on dry skin (${f(thick)} against ${f(avg(q.s.coat.sand))})`); }
+  { const b = new Bot({ at: sunk(SAND, 1.75) }), c = b.s.coat; through(b); Object.assign(b.s.p, sunk(HONEY, 1.75), { vx: 0, vz: 0, vy: 0, spit: false }); through(b); ok(c.coverage(null, 'honey') > 0.97 && c.coverage(null, 'sand') > 0.9, 'honey goes over the sand, and the grains stay in it'); }
   { const b = new Bot({ at: { x: SPAWN.x + 0.2, z: SPAWN.z } }); b.run(0.5); Object.assign(b.s.p, { x: POOL.x, z: POOL.z + 4.6, y: 0 }); b.run(3, { go: [POOL.x, POOL.z], until: s => poolInside(s.p.x, s.p.z) > -0.9 }); let top = 0; b.run(2.5, { go: [POOL.x, POOL.z], tap: 9, until: s => { top = Math.max(top, s.p.water); return false; } }); ok(b.count('splash') > 0, `a running jump into the water makes a splash and takes her ${f(top)} m down`); }
 };
 
@@ -118,7 +120,7 @@ JOBS['8'] = () => {
 console.log('8. The same at any frame rate');
   for (const pit of PITS) { const r = [1 / 120, 1 / 60, 1 / 30].map(dt => { const b = new Bot({ dt, at: sunk(pit, 0.05) }); const s = b.run(40, { until: x => x.p.goo > 1.2 }); const o = b.run(60, { tap: 0.4, until: () => b.count('pop') > 0 }); const j = new Bot({ dt }); let top = 0; j.run(1.5, { tap: 9, until: x => { top = Math.max(top, x.p.y); return false; } }); return [s, o, top]; });
   for (const [i, n] of ['sinking to the chest', 'getting out again', 'jump height'].entries()) { const v = r.map(x => x[i]); ok(Math.max(...v) - Math.min(...v) < 0.16 * Math.max(...v), `${pit.kind}, ${n}: ${v.map(x => f(x)).join(' / ')} at 120 / 60 / 30 frames a second`); } }
-  { const r = [1 / 120, 1 / 60, 1 / 30].map(dt => { const b = new Bot({ dt, at: sunk(HONEY, 1.75) }); b.run(20, { until: s => b.count('burp') && onLand(s) }); b.run(8); return b.s.coat.honey.reduce((x, y) => x + y, 0) / b.s.coat.n; }); ok(Math.max(...r) - Math.min(...r) < 0.1 * Math.max(...r), `honey left on her after 8 s: ${r.map(x => f(x)).join(' / ')}`); }
+  { const r = [1 / 120, 1 / 60, 1 / 30].map(dt => { const b = new Bot({ dt, at: sunk(HONEY, 1.75) }); through(b); b.run(8); return b.s.coat.honey.reduce((x, y) => x + y, 0) / b.s.coat.n; }); ok(Math.max(...r) - Math.min(...r) < 0.1 * Math.max(...r), `honey left on her after 8 s: ${r.map(x => f(x)).join(' / ')}`); }
 };
 
 JOBS['8.sand'] = () => {
@@ -155,15 +157,31 @@ console.log('11. Colours');
   const out = (b, go) => { const t = b.run(90, { go, tap: 0.4, until: onLand }); b.run(1.5); b.s.coat.y0 = 0; return t; }, land = [RAINBOW.x + 1.7, RAINBOW.z + 5.3];
   const order = RAINBOW.layers, sorted = l => l.every((h, i) => !i || order.indexOf(h) <= order.indexOf(l[i - 1]));
   for (const [d, want] of [[0.6, 2], [1.25, 4]]) { const b = new Bot({ at: sunk(RAINBOW, 0.1) }); b.run(30, { until: s => s.p.goo > d }); out(b, land); const l = bands(b.s.coat), n = new Set(l).size; ok(sorted(l) && n >= want - 1 && n <= want + 1, `${f(d)} m deep and out again: from the feet up ${[...new Set(l)].map(name).join(', ')}`); ok(l.at(-1) === PINK, 'and always pink at the top'); }
-  { const b = new Bot({ at: sunk(RAINBOW, 1.7) }), c = b.s.coat; b.run(20, { until: s => b.count('burp') && onLand(s) }); b.run(0.6); c.y0 = 0; const l = bands(c); ok(sorted(l) && new Set(l).size === 5, 'right under: all five, in order from the feet up: ' + [...new Set(l)].map(name).join(', '));
+  { const b = new Bot({ at: sunk(RAINBOW, 1.7) }), c = b.s.coat; through(b); b.run(0.6); c.y0 = 0; const l = bands(c); ok(sorted(l) && new Set(l).size === 5, 'right under: all five, in order from the feet up: ' + [...new Set(l)].map(name).join(', '));
     const before = share(c, PURPLE); Object.assign(b.s.p, sunk(RAINBOW, 0.05), { vx: 0, vz: 0, vy: 0 }); b.run(20, { until: s => s.p.goo > 0.5 }); out(b, land); const feet = k => c.world[k * 3 + 1] < 0.25; ok(share(c, PURPLE, feet) < 0.02 && share(c, PINK, feet) + share(c, ORANGE, feet) > 0.95, `a second, shallow dip paints her feet over (${[PLAIN, PURPLE, PINK, ORANGE, YELLOW, BLUE].map(h => name(h) + ' ' + f(share(c, h, feet) * 100, 0)).join(', ')})`); ok(share(c, YELLOW) + share(c, BLUE) > 0.2, 'and leaves the rest as it was');
     const n0 = b.count('print'); b.run(8, { go: [RAINBOW.x + 4.6, RAINBOW.z + 13] }); ok(b.count('print') - n0 > 5 && b.count('print') < 40, `she leaves footprints (${b.count('print') - n0})`);
     Object.assign(b.s.p, { x: POOL.x, z: POOL.z, y: -1, vx: 0, vz: 0 }); const seen = new Set(); b.run(25, { tap: 0.9, until: s => { for (let a = 0; a < 6; a++) { const q = s.cloudAt(s.p.x + Math.cos(a) * 0.6, s.p.z + Math.sin(a) * 0.6); if (q.much > 0.15) seen.add(RGB.map((r, h) => [Math.hypot(r[0] - q.rgb[0], r[1] - q.rgb[1], r[2] - q.rgb[2]), h]).sort((x, y) => x[0] - y[0])[0][1]); } return b.count('clean') > 0; } }); ok(b.count('clean') > 0 && c.hue.filter((h, k) => h && c.sand[k] > 0.25).length < c.n * 0.005, 'the water takes all of it off'); ok(seen.size >= 3, 'and is clouded by more than one colour at a time: ' + [...seen].map(name).join(', ')); }
   { let worst = 0; for (const tap of [0.25, 0.4, 0.7]) { const b = new Bot({ at: sunk(RAINBOW, 1.4) }); out(b, land); const l = bands(b.s.coat); if (!sorted(l)) worst++; if (!l.includes(BLUE)) worst++; } ok(worst === 0, 'struggling and hopping on the way out does not smudge the stripes'); }
 };
 
+if (CAVE) JOBS['12'] = () => {
+console.log('12. The cave');
+  const inn = s => s.trip && s.trip.phase === 'in', near = i => s => s.trip.got[i];
+  for (const pit of PITS) { const b = new Bot({ at: sunk(pit, 1.7) }), t = b.run(20, { until: inn }); ok(t !== null && t < 11, `${pit.kind}: sinking to the bottom takes her down into the cave (${f(t ?? -1, 1)} s)`); ok(Math.hypot(b.s.p.x - CAVE.holes[pit.kind].x, b.s.p.z - CAVE.holes[pit.kind].z) < 0.1, 'and she lands on the heap under its hole'); }
+  { const b = new Bot({ at: sunk(SAND, 1.7) }); const t = b.run(8, { tap: 0.5, until: () => b.count('pop') > 0 }); b.run(1); ok(b.count('slip') === 0, 'if she keeps jumping she stays up here'); }
+  { const b = new Bot({ at: sunk(RAINBOW, 1.7) }), S = CAVE.stars, C = CAVE.caps; b.run(20, { until: inn }); const before = b.s.coat.coverage(), hues = b.s.coat.hue.slice(), log = [], t0 = b.s.time, go = (i, o, sec = 25) => { const t = b.run(sec, { ...o, until: near(i) }); log.push(t); return t !== null; };
+    ok(go(0, { go: [S[0].x, S[0].z] }), `star 1, on the ground (${f(log.at(-1) ?? -1, 1)} s)`); ok(go(1, { go: [S[1].x, S[1].z] }), `star 2, among the crystals (${f(log.at(-1) ?? -1, 1)} s)`);
+    b.run(6, { go: [-3.6, -4.6], until: s => Math.hypot(s.p.x + 3.6, s.p.z + 4.6) < 0.4 }); ok(go(2, { go: [C[0].x, C[0].z], tap: 0.9 }), `star 3, by bouncing on the mushroom (${f(log.at(-1) ?? -1, 1)} s, ${b.count('boing')} bounces)`);
+    ok(go(3, { go: [S[3].x, S[3].z] }), `star 4, wading in the lake (${f(log.at(-1) ?? -1, 1)} s)`); ok(Math.max(...b.s.glow.h) > 0.3, 'whose water lights up where she walks');
+    b.run(8, { go: [5.0, -3.3], until: s => Math.hypot(s.p.x - 5, s.p.z + 3.3) < 0.4 }); b.run(6, { go: [C[1].x, C[1].z], tap: 0.9, until: () => b.count('boing') > 1 && b.s.p.y > 2 }); ok(go(4, { go: [C[2].x, C[2].z], tap: 0.9 }, 30), `star 5, from mushroom to mushroom (${f(log.at(-1) ?? -1, 1)} s)`);
+    ok(b.s.trip.open && b.count('bloom') === 1, 'with all five the lotus opens'); const t = b.run(25, { go: [0, 0], until: () => b.count('burp') > 0 }); ok(t !== null, `and lifts her back up (${f(t ?? -1, 1)} s)`); b.run(4, { until: onLand }); ok(onLand(b.s) && Math.hypot(b.s.p.x - RAINBOW.x, b.s.p.z - RAINBOW.z) < 7, `she comes out where she went in, after ${f(b.s.time - t0, 0)} s below`);
+    ok(b.s.coat.coverage() > before - 0.02 && b.s.coat.hue.every((h, k) => h === hues[k] || b.s.coat.sand[k] < 0.3), 'with all her colours still on'); ok(b.s.orbit > 60, 'and the stars go with her'); }
+  { const b = new Bot({ at: sunk(HONEY, 1.7) }); b.run(20, { until: inn }); const t = b.run(130, { until: s => s.trip.open }); ok(t !== null, `if she finds none of them they come to her in the end (${f(t ?? -1, 0)} s)`); }
+  { let out = 0; for (let i = 0; i < 24; i++) { const a = i / 24 * 6.283, b = new Bot({ at: sunk(SAND, 1.7) }); b.run(20, { until: inn }); b.run(9, { go: [Math.cos(a) * 30, Math.sin(a) * 30], tap: 1.1 }); if (CAVE.inside(b.s.p.x, b.s.p.z) < 0.6) out++; } ok(out === 0, 'she cannot get out through the walls'); }
+};
+
 // one job per game; every other child hardly ever jumps, so she gets to the bottom too
-const GAMES = 8, MUST = ['drip', 'trickle', 'plunge', 'heave', 'pop', 'burp', 'splash', 'stroke', 'jump', 'land', 'step', 'wade', 'out', 'bubble', 'clean', ...(HOUSE ? ['suck', 'rumble', 'peek', 'fuse', 'boom', 'tick'] : []), 'print'];
+const GAMES = 8, MUST = ['drip', 'trickle', 'plunge', 'heave', 'pop', 'burp', 'splash', 'stroke', 'jump', 'land', 'step', 'wade', 'out', 'bubble', 'clean', ...(HOUSE ? ['suck', 'rumble', 'peek', 'fuse', 'boom', 'tick'] : []), ...(CAVE ? ['slip', 'arrive', 'thud', 'star', 'stir', 'boing', 'bloom', 'lift', 'back'] : []), 'print'];
 for (let g = 0; g < GAMES; g++) JOBS['9.' + (g + 1)] = () => {
   console.log(`9.${g + 1} A small child mashing everything for 5 minutes${g % 2 ? ', hardly ever jumping' : ''}`);
   let worst = 0, nan = false, outside = false, under = false, stuck = 0;
@@ -173,6 +191,7 @@ for (let g = 0; g < GAMES; g++) JOBS['9.' + (g + 1)] = () => {
     b.step({ x: Math.sin(dir) * move, z: Math.cos(dir) * move, jump: r() < (g % 2 ? 0.002 : 0.05), held: hold, pick: r() < 0.05 ? (r() < 0.5 ? 1 : -1) : 0 });
     if (![p.x, p.y, p.z, p.vx, p.vy, p.vz, p.yaw, b.s.goo.honey.sample(p.x, p.z), b.s.goo.sand.sample(p.x, p.z), b.s.water.sample(p.x, p.z), b.s.coat.honey[7], b.s.dye[0].h[820]].every(Number.isFinite)) { nan = true; break; }
     if (b.s.cannon) { still = 0; continue; }
+    if (b.s.trip) { still = 0; if (b.s.trip.phase === 'in' && (CAVE.inside(p.x, p.z) < 0.5 || p.y < CAVE.ground(p.x, p.z) - 0.03)) outside = true; continue; }
     if (Math.hypot(p.x - MIDDLE.x, p.z - MIDDLE.z) > PLAY_R + 0.3) outside = true;
     if (!p.spit && p.y < groundHeight(p.x, p.z) - 0.02) { under = true; worst = Math.min(worst, p.y - groundHeight(p.x, p.z)); }
     if (Math.hypot(p.x - lx, p.z - lz) > 0.6) { lx = p.x; lz = p.z; still = 0; } else if (++still > stuck) stuck = still;

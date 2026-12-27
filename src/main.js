@@ -4,7 +4,7 @@ import { Sim } from './sim.js';
 import { Look } from './look.js';
 import { Painted } from './painted.js';
 import { T, TUNABLE, PAINTED } from './config.js';
-import { SPAWN, TREES, PITS, HOUSE, AIMS, pitAt, sandInside, poolInside, groundHeight } from './world.js';
+import { SPAWN, TREES, PITS, HOUSE, AIMS, CAVE, pitAt, sandInside, poolInside, groundHeight } from './world.js';
 import * as snd from './audio.js';
 
 const $ = id => document.getElementById(id), clamp = (v, a, b) => Math.min(b, Math.max(a, v)), store = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* private window */ } } };
@@ -68,6 +68,7 @@ const fit = () => { const h = Math.max(innerHeight, ruler.offsetHeight); look.re
 // Some versions refuse to paint there at all. Then the strip takes the colour of whatever is at the bottom of the picture, and doesn't stand out.
 const under = new Vector3(); let strip = '';
 function blend() {
+  if (sim.below) { if (strip !== 'cave') { strip = 'cave'; document.documentElement.style.backgroundColor = document.body.style.backgroundColor = '#171143'; } return; }
   under.set(0, -1, 0.5).unproject(look.camera).sub(cam.pos); const t = -cam.pos.y / Math.min(-0.01, under.y), x = cam.pos.x + under.x * t, z = cam.pos.z + under.z * t, pit = pitAt(x, z);
   const c = pit ? { honey: '#cf8a22', sand: pit.side && pit.side(x, z) > 0 ? '#9c7bd2' : '#d9b476', rainbow: '#dba0b4' }[pit.kind] : poolInside(x, z) > 0 ? '#7cc4c8' : sandInside(x, z) > -1.2 || poolInside(x, z) > -0.6 ? '#ddcaa0' : PITS[0].inside(x, z) > -1 ? '#cf9440' : '#74ad47';
   if (c !== strip) { strip = c; document.documentElement.style.backgroundColor = document.body.style.backgroundColor = c; }
@@ -81,11 +82,18 @@ function follow(dt) {
   if (cam.touched > 1.4 && v > 0.7) { const side = Math.atan2(p.vx, p.vz) - cam.yaw; cam.yaw += Math.sin(side) * dt * 0.75 * Math.min(1, v / 3); }
   // the cannon: a look over her shoulder from up there, then well back to watch her fly
   const gun = sim.cannon; if (gun) { cam.gun = true; if (gun.phase !== 'in') { const tx = gun.target.x - HOUSE.mouth.x, tz = gun.target.z - HOUSE.mouth.z, a = Math.atan2(tx, tz) - cam.yaw, k = 1 - Math.exp(-3.4 * dt); cam.yaw += Math.atan2(Math.sin(a), Math.cos(a)) * k; cam.pitch += (0.16 + 0.55 * Math.atan2(HOUSE.mouth.y, Math.hypot(tx, tz)) - cam.pitch) * k; } } else if (cam.gun) { cam.gun = false; cam.touched = 0.5; }
-  const reach = gun ? { in: cam.dist, up: 9, aim: 5.6, fuse: 6.4, fly: 8.5 }[gun.phase] : cam.dist, aside = gun && (gun.phase === 'aim' || gun.phase === 'fuse') ? 1.7 : 0; cam.side = (cam.side || 0) + (aside - (cam.side || 0)) * (1 - Math.exp(-3.5 * dt));      // she stands to the left, so that she doesn't hide what she aims at
+  const trip = sim.trip, cave = sim.below; if (trip && trip.phase !== cam.trip) { cam.trip = trip.phase; if (trip.phase === 'fall') { cam.pitch = 0.13; const g = CAVE.ground(p.x, p.z) + 1.12, c = Math.cos(cam.pitch); let best = 0;      // the side with the most room for the camera
+      for (const off of [0.85, -0.85, 1.25, -1.25, 0.45, -0.45, 0]) { const a = p.yaw + off; let d = 1; while (d < 5.4 && !CAVE.shut(p.x - Math.sin(a) * c * (d + 0.3), g + Math.sin(cam.pitch) * d, p.z - Math.cos(a) * c * (d + 0.3))) d += 0.2; if (d > best + 0.25) { best = d; cam.yaw = a; } } cam.near = best; } if (trip.phase === 'in') cam.settle = 2.2; } else if (!trip && cam.trip) { cam.trip = null; cam.at.set(p.x, 0.4, p.z); cam.pitch = 0.3; }
+  // coming down through the roof: the camera waits below, where it will be when she lands, and looks up at her
+  if (trip && trip.phase === 'fall') { const g = CAVE.ground(p.x, p.z) + 1.12, c = Math.cos(cam.pitch); cam.pos.set(p.x - Math.sin(cam.yaw) * c * cam.near, g + Math.sin(cam.pitch) * cam.near, p.z - Math.cos(cam.yaw) * c * cam.near); cam.at.set(p.x, Math.max(g, p.y + 0.9), p.z); cam.touched = 0; return; }
+  // going up: it stays behind and watches her go
+  if (trip && trip.phase === 'lift') { const k = 1 - Math.exp(-7 * dt), r = Math.hypot(cam.pos.x, cam.pos.z) || 1, out = Math.max(0, 5.2 - r) * dt * 1.5; cam.pos.x += cam.pos.x / r * out; cam.pos.z += cam.pos.z / r * out; cam.pos.y += (1.5 - cam.pos.y) * k * 0.3; cam.at.x += (p.x - cam.at.x) * k; cam.at.z += (p.z - cam.at.z) * k; cam.at.y += (p.y + 0.9 - cam.at.y) * k; return; }
+  if (cam.settle > 0) { cam.settle -= dt; if (cam.touched > 0.3) cam.pitch += (0.17 - cam.pitch) * (1 - Math.exp(-2 * dt)); }
+  const reach = trip && trip.phase !== 'in' ? 8 : gun ? { in: cam.dist, up: 9, aim: 5.6, fuse: 6.4, fly: 8.5 }[gun.phase] : cam.dist, aside = gun && (gun.phase === 'aim' || gun.phase === 'fuse') ? 1.7 : 0; cam.side = (cam.side || 0) + (aside - (cam.side || 0)) * (1 - Math.exp(-3.5 * dt));      // she stands to the left, so that she doesn't hide what she aims at
   const y = Math.max(p.y + sim.lag + 1.12, 0.42), k = 1 - Math.exp(-10 * dt); want.set(p.x - Math.cos(cam.yaw) * cam.side, y + cam.side * 0.25, p.z + Math.sin(cam.yaw) * cam.side); cam.at.x += (want.x - cam.at.x) * (1 - Math.exp(-14 * dt)); cam.at.z += (want.z - cam.at.z) * (1 - Math.exp(-14 * dt)); cam.at.y += (want.y - cam.at.y) * k;
   const c = Math.cos(cam.pitch), dx = -Math.sin(cam.yaw) * c, dy = Math.sin(cam.pitch), dz = -Math.cos(cam.yaw) * c; let d = 0.8;
-  for (; d < reach && !gun; d += 0.2) { from.set(cam.at.x + dx * d, cam.at.y + dy * d, cam.at.z + dz * d); if (from.y < Math.max(0, groundHeight(from.x, from.z)) + 0.35 || TREES.some(t => Math.abs(from.x - t.x) < 1.25 * t.s && Math.abs(from.z - t.z) < 1.25 * t.s && from.y > t.h - 1.1 * t.s && from.y < t.h + 1.7 * t.s) || (HOUSE && from.y < 7 && HOUSE.walls.some(w => Math.hypot(from.x - w.x, from.z - w.z) < w.r + 0.3))) break; }
-  d = gun ? reach : Math.min(cam.dist, d); cam.near += (d - cam.near) * (1 - Math.exp(-(d < cam.near ? 18 : 4) * dt)); cam.pos.set(cam.at.x + dx * cam.near, cam.at.y + dy * cam.near, cam.at.z + dz * cam.near);
+  for (; d < reach && !gun; d += 0.2) { from.set(cam.at.x + dx * d, cam.at.y + dy * d, cam.at.z + dz * d); if (cave ? CAVE.shut(from.x, from.y, from.z) : from.y < Math.max(0, groundHeight(from.x, from.z)) + 0.35 || TREES.some(t => Math.abs(from.x - t.x) < 1.25 * t.s && Math.abs(from.z - t.z) < 1.25 * t.s && from.y > t.h - 1.1 * t.s && from.y < t.h + 1.7 * t.s) || (HOUSE && from.y < 7 && HOUSE.walls.some(w => Math.hypot(from.x - w.x, from.z - w.z) < w.r + 0.3))) break; }
+  d = gun ? reach : Math.min(reach, d); cam.near += (d - cam.near) * (1 - Math.exp(-(d < cam.near ? 18 : 4) * dt)); cam.pos.set(cam.at.x + dx * cam.near, cam.at.y + dy * cam.near, cam.at.z + dz * cam.near);
 }
 
 function input() {
@@ -105,13 +113,21 @@ function watch(ms) {
   else { pace.off = true; if (avg > pace.first * 0.9) go(pace.full); }          // less detail didn't help (low-power mode holds an iPad at 30): sharp again
 }
 
+// what the page itself shows of the trip below: the dark while she slips through, and the five stars at the top
+const veil = $('veil'), row = $('stars');
+function story(e) {
+  if (e.type === 'veil') { if (e.on) { veil.classList.toggle('light', !!e.light); veil.classList.add('on'); } else veil.classList.remove('on'); }
+  if (e.type === 'arrive') { row.classList.add('on'); [...row.children].forEach(s => s.classList.remove('got')); }
+  if (e.type === 'star') setTimeout(() => row.children[e.i].classList.add('got'), 250);
+  if (e.type === 'lift') row.classList.remove('on');
+}
 let last = 0, stuckFor = 0;
 function frame(now) {
   requestAnimationFrame(frame); const ms = now - last; last = now; if (document.hidden) return; const dt = clamp(ms / 1000, 0.001, 0.05); if (ms < 200) watch(ms);
   advance(dt); look.draw(dt, cam);
 }
 function advance(dt) {
-  const n = dt > 1 / 45 ? 2 : 1, i = input(); for (let k = 0; k < n; k++) { for (const e of sim.step(dt / n, i)) { look.happened(e); snd.play(e); if (e.type === 'heave' || e.type === 'pop') stuckFor = 0; } i.jump = false; }
+  const n = dt > 1 / 45 ? 2 : 1, i = input(); for (let k = 0; k < n; k++) { for (const e of sim.step(dt / n, i)) { look.happened(e); snd.play(e); story(e); if (e.type === 'heave' || e.type === 'pop') stuckFor = 0; } i.jump = false; }
   stuckFor = sim.p.goo > 0.5 ? stuckFor + dt : 0; jb.classList.toggle('hint', stuckFor > 2.2 || !!(sim.cannon && sim.cannon.phase === 'aim' && sim.cannon.t > 0.6));
   snd.hum(dt, sim); follow(dt);
 }
@@ -129,6 +145,6 @@ function tunePanel() {
 }
 
 $('c').addEventListener('webglcontextrestored', () => location.reload());   // an iPad can drop the picture while the game is in the background
-window.game = { sim, look, cam, advance, T };      // for testing from the browser's console
-drawStick(); follow(1); requestAnimationFrame(t => { last = t; frame(t); }); document.body.classList.add('ready');
+window.game = { CAVE, sim, look, cam, advance, T };      // for testing from the browser's console
+drawStick(); follow(1); if (look.cave) setTimeout(() => look.cave.warm(), 1500); requestAnimationFrame(t => { last = t; frame(t); }); document.body.classList.add('ready');
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});

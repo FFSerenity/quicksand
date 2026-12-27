@@ -14,7 +14,8 @@ A little 3D game for iPad and touch screens: jump into the honey or the quicksan
 - **Whatever you went into sticks** to exactly the parts that went under, and stays on until it is washed off. Go into both: sand sticks thickest to honey.
 - **In the pool** it comes off where the water reaches. Jump in the water to duck right under and get your hair clean. The water goes cloudy, in the colours that come off you, then clears again.
 - **The steam house has a cannon in its chimney.** Step onto the hatch in front of it, under the bouncing arrow: up the pipe you go, and look out at the top. Tap a pool, swipe, or push the left thumb sideways to choose where to go, then jump to fire. Left alone, it goes off by itself.
-- **Nothing can go wrong:** if you sink all the way and don't jump, it spits you out on the bank.
+- **There is a glowing cave under the pools.** Sink all the way without jumping and you slip through into it. Five stars are hidden there: on the ground, in the lake, and up on the mushrooms, which are springy. With all five the lotus in the lake opens and its light carries you back up, with your colours still on. Little lights show the way, and stars you can't find come to you after a while.
+- **Nothing can go wrong:** there is no way to lose, and always a way back up.
 - On an iPad: Share → Add to Home Screen gives full screen, and it then works without a connection.
 
 Still a prototype: the feel comes first, more things to do come later.
@@ -39,6 +40,7 @@ Open the game with `?tune` at the end of the address for sliders, separate ones 
 | `src/body.js` | the character's parts and poses, and the coat of sand, honey and water on her, with its colours |
 | `src/field.js` | the moving surface of the honey, the sand and the water |
 | `src/look.js` | everything you see |
+| `src/cave.js` | the glowing cave: its light, lake, lotus and everything that shines |
 | `src/painted.js` | the storybook look, on top of `look.js` |
 | `src/steamhouse.js` | the steam house: its moving parts, smoke, lights, hatch and aiming |
 | `tools/build-steamhouse.mjs` | makes `assets/steamhouse.glb` from the downloaded model |

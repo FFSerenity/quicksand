@@ -1,5 +1,5 @@
 // Every sound is made here from noise and tones; there are no sound files.
-let ac, out, noise, grit, loops = {}, muted = false;
+let ac, out, hall, pad, noise, grit, loops = {}, muted = false;
 const rnd = (a, b) => a + Math.random() * (b - a);
 
 // Call from a touch or a key: browsers only allow sound after one.
@@ -9,6 +9,8 @@ export function wake() {
     try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) { /* older iPads */ }
     ac = new AC(); const comp = ac.createDynamicsCompressor(); comp.threshold.value = -16; comp.ratio.value = 5; comp.connect(ac.destination);
     out = ac.createGain(); out.gain.value = muted ? 0 : 0.9; out.connect(comp);
+    // the cave answers: everything also goes through a long soft echo, which is only opened down there
+    hall = ac.createGain(); hall.gain.value = 0; const cv = ac.createConvolver(), ir = ac.createBuffer(2, ac.sampleRate * 3, ac.sampleRate); for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); let lp = 0; for (let i = 0; i < d.length; i++) { const t = i / d.length; lp += ((Math.random() * 2 - 1) - lp) * (0.55 - 0.42 * t); d[i] = lp * (1 - t) ** 2.6 * (i < ac.sampleRate * 0.02 ? i / (ac.sampleRate * 0.02) : 1); } } cv.buffer = ir; out.connect(hall).connect(cv).connect(comp);
     noise = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate); const d = noise.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
     // grit: thousands of tiny separate ticks instead of a smooth hiss, which is what makes sand sound like sand
     grit = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate); const g = grit.getChannelData(0); for (let i = 0; i < g.length; i++) g[i] *= 0; for (let k = 0; k < 5200; k++) { const at = Math.random() * (g.length - 60) | 0, v = Math.random() ** 3 * (Math.random() < 0.5 ? -1 : 1), len = 8 + Math.random() * 40 | 0; for (let i = 0; i < len; i++) g[at + i] += v * Math.exp(-i / (len * 0.3)) * (Math.random() * 2 - 1); }
@@ -34,6 +36,9 @@ function tone(type, f0, f1, dur, vol, at = 0, bend) {
 }
 const blip = (f, at, vol) => tone('sine', f, f * rnd(1.7, 2.3), 0.07, vol, at);
 
+const PENTA = [0, 2, 4, 7, 9], note = n => 293.66 * 2 ** ((PENTA[((n % 5) + 5) % 5] + 12 * Math.floor(n / 5)) / 12);      // notes that always sound well together
+// a small bell
+const bell = (n, vol, at = 0, len = 1.3) => { const f = note(n); tone('sine', f, f * 0.999, len, vol, at); tone('sine', f * 2.76, f * 2.75, len * 0.35, vol * 0.28, at); tone('sine', f * 5.4, f * 5.38, len * 0.14, vol * 0.12, at); };
 const dry = e => !!e.kind && e.kind !== 'honey';      // every pool but the honey is sand
 const SOUNDS = {
   heave(e) {
@@ -64,7 +69,15 @@ const SOUNDS = {
   stroke() { hiss('bandpass', 1300, 2600, 0.28, 0.35, 0.8); for (let i = 0; i < 3; i++) blip(rnd(500, 900), 0.1 + i * 0.06, 0.06); },
   jump(e) { tone('triangle', 230, 430, 0.12, 0.16); if (e.wet) hiss('bandpass', 1500, 2500, 0.18, 0.2, 1); },
   land(e) { tone('sine', 120, 55, 0.12, Math.min(0.5, e.speed * 0.06)); hiss('lowpass', 900, 250, 0.1, 0.22); },
-  step(e) { if (e.honey) { hiss('bandpass', rnd(900, 1300), 2100, 0.07, 0.12, 4, 0.04); tone('sine', 180, 320, 0.05, 0.05, 0.05); } if (e.wet) hiss('bandpass', 1400, 2300, 0.12, 0.16, 1); else if (e.sandy) { sift(2600, 1500, 0.12, 0.6); } else hiss('bandpass', rnd(700, 900), 480, 0.07, 0.13, 1); },
+  slip() { hiss('lowpass', 1500, 130, 1.1, 0.5); sift(2600, 700, 1.0, 1.1); tone('sine', 320, 60, 1.0, 0.35); },
+  arrive() { for (let i = 0; i < 9; i++) bell(12 - i, 0.05, 0.25 + i * 0.13); hiss('highpass', 5200, 2600, 1.6, 0.05); },
+  thud() { tone('sine', 110, 48, 0.2, 0.55); sift(2400, 1200, 0.45, 1.2); bell(0, 0.10, 0.08); bell(2, 0.08, 0.16); },
+  star(e) { const n = 5 + (4 - e.left) * 1; [0, 2, 4, 7].forEach((k, i) => bell(n + k, 0.15, i * 0.09)); bell(n + 9, 0.08, 0.42, 1.8); },
+  boing() { tone('sine', 150, 430, 0.32, 0.6, 0, 0.14); tone('triangle', 300, 620, 0.22, 0.14, 0.02, 0.1); bell(7 + Math.random() * 4 | 0, 0.09, 0.1); },
+  stir() { bell(9 + Math.random() * 6 | 0, 0.035); hiss('bandpass', rnd(900, 1500), 2300, 0.16, 0.08, 1); }, plash() { hiss('bandpass', 2200, 700, 0.45, 0.4, 0.7); for (let i = 0; i < 6; i++) bell(8 + Math.random() * 8 | 0, 0.045, i * 0.05); },
+  bloom() { [0, 2, 4, 5, 7, 9, 10, 12, 14].forEach((k, i) => bell(k, 0.13, i * 0.14, 2.4)); hiss('bandpass', 400, 3200, 2.2, 0.16, 0.7); tone('sine', 146.8, 147.2, 3.2, 0.22, 0.2); tone('sine', 220, 220.4, 3.0, 0.14, 0.5); },
+  lift() { for (let i = 0; i < 16; i++) bell(i, 0.09, i * 0.09, 1.2); hiss('bandpass', 500, 5200, 1.8, 0.3, 0.8); tone('sine', 150, 900, 1.8, 0.14); },
+  step(e) { if (e.cave) { bell((Math.random() * 5 | 0) + (e.wet ? 6 : 1), e.wet ? 0.05 : 0.04, 0, 0.8); hiss('bandpass', e.wet ? 1500 : 700, e.wet ? 2500 : 420, 0.08, 0.10, 1); return; }  if (e.honey) { hiss('bandpass', rnd(900, 1300), 2100, 0.07, 0.12, 4, 0.04); tone('sine', 180, 320, 0.05, 0.05, 0.05); } if (e.wet) hiss('bandpass', 1400, 2300, 0.12, 0.16, 1); else if (e.sandy) { sift(2600, 1500, 0.12, 0.6); } else hiss('bandpass', rnd(700, 900), 480, 0.07, 0.13, 1); },
   suck() { hiss('bandpass', 500, 2600, 0.5, 0.5, 2); tone('sine', 170, 620, 0.5, 0.35); tone('sine', 620, 150, 0.16, 0.4, 0.5); },
   rumble() { for (let i = 0; i < 9; i++) { tone('triangle', rnd(90, 170) + i * 12, rnd(60, 90), 0.09, 0.32, i * 0.115); hiss('bandpass', rnd(700, 1500), 500, 0.05, 0.22, 3, i * 0.115); } hiss('lowpass', 160, 420, 1.1, 0.35, 1); },
   peek() { tone('sine', 220, 760, 0.12, 0.5, 0, 0.08); hiss('highpass', 1800, 4200, 0.3, 0.1); },
@@ -77,6 +90,12 @@ export function play(e) { if (ac && ac.state === 'running' && !muted && SOUNDS[e
 
 let chirp = 3;
 export function hum(dt, s) {                    // the quiet sounds that go on all the time
+  if (!ac || ac.state !== 'running') return; const below = !!s.below;
+  // down below: no wind and no birds, but a slow chord that breathes, and a bell now and then
+  hall.gain.setTargetAtTime(below ? 0.55 : 0, ac.currentTime, 0.4); loops.wind.gain.setTargetAtTime(below ? 0 : 0.02, ac.currentTime, 0.3);
+  if (below && !pad) { const f = ac.createBiquadFilter(), g = ac.createGain(); f.type = 'lowpass'; f.frequency.value = 700; g.gain.value = 0; f.connect(g).connect(out); pad = { g, v: [0, 1, 2, 3].map(i => { const o = ac.createOscillator(); o.type = i % 2 ? 'triangle' : 'sine'; o.detune.value = (i - 1.5) * 5; o.connect(f); o.start(); return o; }), t: 0, n: 0, b: 2 }; }
+  if (pad) { pad.g.gain.setTargetAtTime(below ? 0.035 + 0.012 * Math.sin(ac.currentTime * 0.5) : 0, ac.currentTime, 1.2); if (below) { if ((pad.t -= dt) < 0) { pad.t = 7.5; const c = [[-5, -2, 0, 2], [-6, -3, -1, 2], [-4, -1, 1, 3], [-5, -3, 0, 4]][pad.n++ % 4]; pad.v.forEach((o, i) => o.frequency.setTargetAtTime(note(c[i]), ac.currentTime, 1.4)); } if ((pad.b -= dt) < 0) { pad.b = rnd(1.4, 4.2); bell(4 + Math.random() * 9 | 0, 0.03, 0, 2.2); if (Math.random() < 0.4) blip(rnd(900, 1500), 0.3, 0.03); } } }
+  if (below) { loops.honey.gain.setTargetAtTime(0, ac.currentTime, 0.1); loops.sand.gain.setTargetAtTime(0.03, ac.currentTime, 0.4); loops.water.gain.setTargetAtTime(0.012, ac.currentTime, 0.4); return; }
   if (!ac || ac.state !== 'running') return; const p = s.p, t = ac.currentTime, set = (l, v) => l.gain.setTargetAtTime(v, t, 0.12), v = Math.hypot(p.vx, p.vz);
   const busy = 0.035 + Math.min(0.1, Math.abs(p.vy) * 0.12 + v * 0.08); set(loops.honey, p.kind === 'honey' ? busy : 0); set(loops.sand, p.kind && p.kind !== 'honey' ? busy * 3.2 : Math.min(0.12, s.coat.sandy * v * 0.05)); set(loops.water, p.water > 0.1 ? 0.03 + Math.min(0.12, v * 0.04 + (s.washing || 0) * 14) : 0.006);
   if ((chirp -= dt) < 0) { chirp = rnd(4, 11); const f = rnd(2300, 3400), n = 2 + (Math.random() * 3 | 0); for (let i = 0; i < n; i++) tone('sine', f * rnd(0.94, 1.06), f * rnd(1.05, 1.3), 0.08, 0.014, i * rnd(0.1, 0.15)); }

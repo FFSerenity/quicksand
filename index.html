@@ -28,6 +28,8 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;position:fixed;inset:0
 @keyframes hint{50%{transform:scale(1.13);background:rgba(255,214,120,.75)}}
 #sound{position:fixed;right:calc(max(18px,env(safe-area-inset-right)));top:calc(max(18px,env(safe-area-inset-top)));width:48px;height:48px;border-radius:50%;border:0;background:rgba(255,255,255,.28);color:#fff;padding:0;display:grid;place-items:center}
 #sound svg{width:24px;height:24px;pointer-events:none}#sound .x{display:none}#sound.off .x{display:inline}#sound.off .w{display:none}
+#veil{position:fixed;inset:-60px;background:#0b0824;opacity:0;pointer-events:none;transition:opacity .45s}#veil.light{background:#dfeaff}#veil.on{opacity:1;transition-duration:.32s}
+#stars{position:fixed;top:calc(max(18px,env(safe-area-inset-top)));left:50%;transform:translate(-50%,-80px);display:flex;gap:10px;opacity:0;transition:transform .6s,opacity .6s;pointer-events:none}#stars.on{transform:translate(-50%,0);opacity:1}#stars svg{width:30px;height:30px;fill:rgba(255,255,255,.10);stroke:rgba(255,255,255,.55);stroke-width:1.6;stroke-linejoin:round;transition:fill .3s,transform .5s cubic-bezier(.3,2.2,.5,1)}#stars svg.got{fill:var(--c);stroke:#fff;transform:scale(1.18);filter:drop-shadow(0 0 7px var(--c))}#stars svg:nth-child(1){--c:#f87fb2}#stars svg:nth-child(2){--c:#fb9640}#stars svg:nth-child(3){--c:#f9d53f}#stars svg:nth-child(4){--c:#3fc3d8}#stars svg:nth-child(5){--c:#9a6be0}
 button:focus-visible{outline:3px solid #ffd678;outline-offset:3px}
 #tune{position:fixed;left:12px;top:12px;width:300px;max-height:calc(100% - 24px);overflow:auto;padding:12px;border-radius:12px;background:rgba(255,255,255,.9);color:#333;font-size:12px;touch-action:pan-y}
 #tune[hidden]{display:none}#tune summary{padding:8px 0 4px;font-weight:700;font-size:13px}#tune label{display:grid;grid-template-columns:1fr 100px 34px;gap:6px;align-items:center;min-height:30px}#tune input{width:100%;touch-action:none}#tune button{margin:8px 8px 0 0;padding:8px 12px;border:1px solid #bbb;border-radius:8px;background:#fff;font:inherit}
@@ -38,10 +40,12 @@ button:focus-visible{outline:3px solid #ffd678;outline-offset:3px}
 <canvas id="c"></canvas>
 <div id="wait" aria-hidden="true"><i></i><i></i><i></i></div>
 <div id="touch"></div>
+<div id="veil"></div>
+<div id="stars" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2.6l2.8 6 6.500.8-4.800 4.500 1.300 6.500L12 17.200l-5.800 3.200 1.300-6.500L2.700 9.400l6.500-.8z"/></svg><svg viewBox="0 0 24 24"><path d="M12 2.6l2.8 6 6.500.8-4.800 4.500 1.300 6.500L12 17.200l-5.800 3.200 1.300-6.500L2.700 9.400l6.500-.8z"/></svg><svg viewBox="0 0 24 24"><path d="M12 2.6l2.8 6 6.500.8-4.800 4.500 1.300 6.500L12 17.200l-5.800 3.200 1.300-6.500L2.700 9.400l6.500-.8z"/></svg><svg viewBox="0 0 24 24"><path d="M12 2.6l2.8 6 6.500.8-4.800 4.500 1.300 6.500L12 17.200l-5.800 3.200 1.300-6.500L2.700 9.400l6.500-.8z"/></svg><svg viewBox="0 0 24 24"><path d="M12 2.6l2.8 6 6.500.8-4.800 4.500 1.300 6.500L12 17.200l-5.800 3.200 1.300-6.500L2.700 9.400l6.500-.8z"/></svg></div>
 <div id="stick"><div id="knob"></div></div>
 <button id="jump" aria-label="Jump"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13l7-8 7 8M12 5.5V20"/></svg></button>
 <button id="sound" aria-label="Sound"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5v5h3.5L12 19V5L7.500 9.500z" fill="currentColor"/><path class="w" d="M15.500 9a4.200 4.200 0 0 1 0 6M18 6.500a7.800 7.800 0 0 1 0 11"/><path class="x" d="M16 9.500l5 5M21 9.500l-5 5"/></svg></button>
 <div id="tune" hidden></div>
-<script>/* ?old shows the first look, made of blocks */ document.write('<script src="' + (/[?&]old\b/.test(location.search) ? 'game.js?v=e2660a625c' : 'painted.js?v=7560f16132') + '"><\/script>')</script>
+<script>/* ?old shows the first look, made of blocks */ document.write('<script src="' + (/[?&]old\b/.test(location.search) ? 'game.js?v=458337dd23' : 'painted.js?v=a6b28513b3') + '"><\/script>')</script>
 </body>
 </html>

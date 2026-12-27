@@ -29,9 +29,11 @@ vec3 sandy(vec3 base) { vec3 c = base * (.85 + .20 * gG.r + .10 * gG2.r); c = mi
 vec3 tinted(vec3 h) { vec3 c = h * (.78 + .30 * gG.r + .16 * gG2.r); c = mix(c, h * .52, smoothstep(.92, .95, gG.g) * .6); return mix(c, mix(h, vec3(1.), .62), smoothstep(.86, .91, gG.b) * .75); }      // the same for coloured sand
 float glint(vec3 w) { vec3 v = cameraPosition - w; float d = length(v); vec3 h = normalize(v / d + ${v3(SUN)}), n = normalize(vec3(gG.r - .5, .42, gG2.b - .5)); return step(.80, gG2.a) * pow(max(dot(n, h), 0.), 90.) * smoothstep(13., 3., d); }`;
 // What you see through honey: the deeper a thing lies in it, the more golden and then the darker it gets. Used by everything that can be in the pool.
+export const uBelow = { value: 0 };             // 1 while she is in the cave
 const uHoneyH = { value: null }, HB = 5.2, HGLSL = `
-uniform sampler2D uHoneyH;
+uniform sampler2D uHoneyH; uniform float uBelow;
 vec3 throughHoney(vec3 c, vec3 w) {
+  if (uBelow > .5) return c;
   vec2 q = w.xz - vec2(${f2(HONEY.x)}, ${f2(HONEY.z)}); if (max(abs(q.x), abs(q.y)) > ${f2(HB - 0.1)}) return c;
   float d = ${f2(HONEY.y)} + (texture2D(uHoneyH, q / ${f2(HB * 2)} + .5).r - .502) * .8 - w.y; if (d <= 0.) return c;
   float path = d / max(.38, normalize(cameraPosition - w).y);
@@ -51,7 +53,7 @@ float gloss(vec3 n, vec3 v) { vec3 r = reflect(-v, n); return pane(r, normalize(
 // Adds code to one of three's own materials: pieces for the vertex shader, the colour, the roughness and the surface bumps.
 export function extend(mat, { uniforms = {}, vPars = '', vMain = '', fPars = '', color = '', rough = '', bump = '', end = '', key }) {
   mat.onBeforeCompile = s => {
-    Object.assign(s.uniforms, { uNoise, uTime, uGrain, uHoneyH }, uniforms);
+    Object.assign(s.uniforms, { uNoise, uTime, uGrain, uHoneyH, uBelow }, uniforms);
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\n' + vPars).replace('#include <begin_vertex>', '#include <begin_vertex>\n' + vMain);
     s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\n' + BUMP + fPars).replace('#include <color_fragment>', '#include <color_fragment>\n' + color)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n' + rough).replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + bump).replace('#include <opaque_fragment>', end + '\n#include <opaque_fragment>');
@@ -260,6 +262,7 @@ export class Look {
 
   // ---- the character ----
   get glow() { return ''; }
+  get herLight() { return {}; }
   get cut() { return ['', '', '', '']; }         // pieces for the shader that cut the face out of the hair
   // the picture of her clothes and face
   skin() {
@@ -277,9 +280,9 @@ export class Look {
   }
   girl() {
     const W = ATLAS.w, H = ATLAS.h, map = this.skin(), coat = this.coatTex = new THREE.DataTexture(this.sim.coat.pixels, W, H); coat.magFilter = coat.minFilter = THREE.LinearFilter; coat.needsUpdate = true; const tints = this.tintTex = new THREE.DataTexture(this.sim.coat.tints, W, H); tints.magFilter = tints.minFilter = THREE.LinearFilter; tints.needsUpdate = true;
-    const mat = extend(new THREE.MeshStandardMaterial({ map, roughness: 0.72, envMap: this.shine, envMapIntensity: 0.6 }), { key: 'girl', uniforms: { uCoat: { value: coat }, uTints: { value: tints } },
+    const mat = extend(new THREE.MeshStandardMaterial({ map, roughness: 0.72, envMap: this.shine, envMapIntensity: 0.6 }), { key: 'girl', uniforms: { uCoat: { value: coat }, uTints: { value: tints }, ...this.herLight },
       vPars: this.cut[0] + 'uniform sampler2D uCoat; uniform sampler2D uNoise; attribute vec2 aCoat; varying vec2 vCoat; varying vec3 vW;',
-      vMain: `${this.cut[1]}vCoat = aCoat; { vec4 s = texture2D(uCoat, aCoat); vec2 q = aCoat * vec2(${f2(W * 0.04)}, ${f2(H * 0.04)}); transformed += objectNormal * (smoothstep(.15, .85, s.r) * (.006 + .034 * smoothstep(.25, .8, texture2D(uNoise, q * .9).r)) + s.b * .034); } vW = (modelMatrix * vec4(transformed, 1.)).xyz;`,
+      vMain: `${this.cut[1]}vCoat = aCoat; { vec4 s = texture2D(uCoat, aCoat); vec2 q = position.xy + position.zx * vec2(.83, .61); transformed += objectNormal * (smoothstep(.15, .85, s.r) * (.006 + .034 * smoothstep(.25, .8, texture2D(uNoise, q * .9).r)) + s.b * .034);      /* by place on her, not by place on the map: two sides that meet must swell alike */ } vW = (modelMatrix * vec4(transformed, 1.)).xyz;`,
       fPars: this.cut[2] + 'uniform sampler2D uCoat; uniform sampler2D uTints; varying vec2 vCoat; varying vec3 vW; float gCov; float gWetS; float gGr; float gHon; float gH;' + SANDY + HGLSL,
       color: `${this.cut[3]}
         vec2 nu = vCoat * vec2(${f2(W * 0.04)}, ${f2(H * 0.04)}); vec4 m = texture2D(uCoat, vCoat), g1 = texture2D(uNoise, nu * .62), g3 = texture2D(uNoise, nu * 1.7); grains(nu * 1.7 + .5);
@@ -322,6 +325,10 @@ export class Look {
     if (this.skinTex) this.skinTex.needsUpdate = true;
   }
 
+  // what lies under a point, wherever she is: the top of the ground, of a pool or of the water
+  floorAt(x, z) { const w = this.sim.place, pit = w.pitAt(x, z); return pit ? pit.level(x, z) + (pit === HONEY ? this.sim.goo.honey.sample(x, z) : 0) : w.poolInside(x, z) > 0 ? POOL.y : uBelow.value ? w.ground(x, z) : 0; }
+  dryAt(x, z) { const w = this.sim.place; return !w.pitAt(x, z) && !(w.poolInside(x, z) > 0); }
+
   // ---- grains, drops, bubbles ----
   bits() {
     const N = this.bN = 1200; this.b = { p: new Float32Array(N * 3), v: new Float32Array(N * 3), c: new Float32Array(N * 4), s: new Float32Array(N), life: new Float32Array(N), max: new Float32Array(N), kind: new Uint8Array(N) }; this.bi = 0;
@@ -329,7 +336,7 @@ export class Look {
     this.uPx = { value: 1 };
     const m = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { uPx: this.uPx }, vertexShader: 'attribute vec4 aCol; attribute float aSize; uniform float uPx; varying vec4 vC; void main(){ vC = aCol; vec4 p = modelViewMatrix * vec4(position, 1.); gl_PointSize = aSize * uPx / -p.z; gl_Position = projectionMatrix * p; }',
       fragmentShader: 'varying vec4 vC; void main(){ float d = length(gl_PointCoord - .5); float a = vC.a > .36 ? vC.a * smoothstep(.5, .38, d) : vC.a * smoothstep(.5, .0, d); if (a < .01) discard;   /* the faint ones are clouds of sand in the water: soft all through */ gl_FragColor = vec4(vC.rgb * (1.12 - d * .5), a);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}' });
-    const pts = new THREE.Points(g, m); pts.frustumCulled = false; pts.renderOrder = 3; this.scene.add(pts); this.bGeo = g;
+    const pts = this.bitsMesh = new THREE.Points(g, m); pts.frustumCulled = false; pts.renderOrder = 3; this.scene.add(pts); this.bGeo = g;
   }
   // kind 0 sand, 1 water, 2 cloud of sand under water, 3 sparkle, 4 a grain that stays where it is
   bit(kind, x, y, z, vx, vy, vz, size, life, col, alpha = 1) {
@@ -342,7 +349,7 @@ export class Look {
   // Blobs of honey that fly, fall and lie about; and the threads it pulls between her and the pool
   goop() {
     const mat = this.goopMat = extend(new THREE.MeshStandardMaterial({ color: 0xf0a21c, roughness: 0.06, envMap: this.shine, envMapIntensity: 1.6, emissive: 0x9a5200, emissiveIntensity: 0.3 }), { key: 'goop', end: 'outgoingLight += vec3(1., .92, .72) * gloss(normal, normalize(vViewPosition)) * .7;' });
-    const thread = extend(new THREE.MeshStandardMaterial({ color: 0xf5ae2a, roughness: 0.06, envMap: this.shine, envMapIntensity: 1.6, emissive: 0x9a4a00, emissiveIntensity: 0.5 }), { key: 'thread', end: 'outgoingLight += vec3(1., .92, .72) * gloss(normal, normalize(vViewPosition)) * .5;', vMain: 'float pin = abs(position.y * 2. - 1.); transformed.xz *= .22 + .78 * pin * pin * pin;' });      // thick at both ends, thin in between
+    const thread = this.threadMat = extend(new THREE.MeshStandardMaterial({ color: 0xf5ae2a, roughness: 0.06, envMap: this.shine, envMapIntensity: 1.6, emissive: 0x9a4a00, emissiveIntensity: 0.5 }), { key: 'thread', end: 'outgoingLight += vec3(1., .92, .72) * gloss(normal, normalize(vViewPosition)) * .5;', vMain: 'float pin = abs(position.y * 2. - 1.); transformed.xz *= .22 + .78 * pin * pin * pin;' });      // thick at both ends, thin in between
     const tube = new THREE.CylinderGeometry(1, 1, 1, 8, 14, true); tube.translate(0, 0.5, 0);
     this.blobs = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 12, 9), mat, 90); this.threads = new THREE.InstancedMesh(tube, thread, 18);
     this.bl = Array.from({ length: 90 }, () => ({ on: false })); this.th = Array.from({ length: 18 }, () => ({ on: false })); this.bli = 0;
@@ -355,12 +362,12 @@ export class Look {
     for (let i = 0; i < 40; i++) { const k = Math.random() * c.n | 0, y = w[k * 3 + 1]; if (c.honey[k] < 0.5 || y < y0 || y > y1) continue; const x = w[k * 3], z = w[k * 3 + 2]; Object.assign(t, { on: true, k, x: x + (x - this.sim.p.x) * 0.5, z: z + (z - this.sim.p.z) * 0.5, age: 0, off: 0, r: 0.02 + Math.random() * 0.03, len: 0.7 + Math.random() * 1.1 }); return; }
   }
   drawGoop(dt) {
-    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), a = new THREE.Vector3(), b = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), sc = new THREE.Vector3(), zero = new THREE.Matrix4().makeScale(0, 0, 0), top = (x, z) => HONEY.inside(x, z) > 0 ? HONEY.y + this.sim.goo.honey.sample(x, z) : pitAt(x, z) ? SAND.level(x, z) : poolInside(x, z) > 0 ? POOL.y : 0;
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), a = new THREE.Vector3(), b = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), sc = new THREE.Vector3(), zero = new THREE.Matrix4().makeScale(0, 0, 0), top = (x, z) => this.floorAt(x, z);
     this.bl.forEach((d, i) => {
       if (!d.on) { this.blobs.setMatrixAt(i, zero); return; }
       if (!d.lie) {
         d.vy -= 9 * dt; d.x += d.vx * dt; d.y += d.vy * dt; d.z += d.vz * dt; const g = top(d.x, d.z);
-        if (d.y < g && d.vy < 0) { if (g !== 0) { d.on = false; if (HONEY.inside(d.x, d.z) > 0 && d.r > 0.035) this.sim.goo.honey.add(d.x, d.z, 0.3, 0.03); this.blobs.setMatrixAt(i, zero); return; } d.y = g + 0.004; d.lie = 0.001; }
+        if (d.y < g && d.vy < 0) { if (!this.dryAt(d.x, d.z)) { d.on = false; if (!uBelow.value && HONEY.inside(d.x, d.z) > 0 && d.r > 0.035) this.sim.goo.honey.add(d.x, d.z, 0.3, 0.03); this.blobs.setMatrixAt(i, zero); return; } d.y = g + 0.004; d.lie = 0.001; }
         const v = Math.hypot(d.vx, d.vy, d.vz); a.set(d.vx, d.vy, d.vz).normalize(); q.setFromUnitVectors(up, a); const l = 1 + Math.min(1.1, v * 0.16); sc.set(d.r / Math.sqrt(l), d.r * l, d.r / Math.sqrt(l));
       } else { d.lie += dt; const w = Math.min(1, d.lie * 5), f = Math.max(0, 1 - Math.max(0, d.lie - 7) / 3); if (!f) d.on = false; q.identity(); sc.set(d.r * (1 + 1.3 * w) * f, d.r * (1 - 0.72 * w) * f, d.r * (1 + 1.3 * w) * f); }      // it lies there as a little puddle, then soaks away
       this.blobs.setMatrixAt(i, m.compose(b.set(d.x, d.y, d.z), q, sc));
@@ -438,7 +445,7 @@ export class Look {
       if (b.life[i] <= 0) { b.s[i] = 0; continue; } b.life[i] -= dt; const k = i * 3, kind = b.kind[i];
       if (kind < 2) { b.v[k + 1] -= 9.5 * dt; } else if (kind < 4) { const f = Math.exp(-1.6 * dt); b.v[k] *= f; b.v[k + 1] *= f; b.v[k + 2] *= f; }
       b.p[k] += b.v[k] * dt; b.p[k + 1] += b.v[k + 1] * dt; b.p[k + 2] += b.v[k + 2] * dt;
-      if (kind < 2 && b.v[k + 1] < 0) { const x = b.p[k], z = b.p[k + 2], pit = pitAt(x, z), y = pit ? pit.level(x, z) : poolInside(x, z) > 0 ? POOL.y : 0.015; if (b.p[k + 1] < y) { b.p[k + 1] = y + 0.004; b.v.fill(0, k, k + 3); b.life[i] = Math.min(b.life[i], kind ? 0.06 : 0.35); } }
+      if (kind < 2 && b.v[k + 1] < 0) { const x = b.p[k], z = b.p[k + 2], y = this.floorAt(x, z) + 0.004; if (b.p[k + 1] < y) { b.p[k + 1] = y + 0.004; b.v.fill(0, k, k + 3); b.life[i] = Math.min(b.life[i], kind ? 0.06 : 0.35); } }
       const q = Math.max(0, b.life[i] / b.max[i]); b.c[i * 4 + 3] = kind === 2 ? 0.26 * Math.min(1, q * 2) * Math.min(1, (1 - q) * 6) : Math.min(1, q * 4); if (kind === 2) b.s[i] += dt * 0.35;
     }
     for (const n of ['position', 'aCol', 'aSize']) this.bGeo.attributes[n].needsUpdate = true;
@@ -458,6 +465,6 @@ export class Look {
     this.drawBits(dt); this.drawPrints(dt); this.drawGoop(dt); this.drawBees(s.time); this.clouds.position.x = Math.sin(s.time * 0.01) * 6;
     this.camera.position.copy(cam.pos); this.camera.lookAt(cam.at); this.dome.position.copy(cam.pos);
     this.uPx.value = this.renderer.domElement.height / (2 * Math.tan(this.camera.fov * Math.PI / 360));
-    this.renderer.render(this.scene, this.camera);
+    this.renderer.render(this.stage || this.scene, this.camera);
   }
 }
