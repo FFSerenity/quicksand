@@ -195,11 +195,11 @@ export class Sim {
     const stir = clamp((moving + Math.abs(p.vy)) / 2.5, 0, 1);
     const kind = p.kind || (p.spit && p.y < 0 && at ? at.kind : null), took = this.coat.update(dt, this.pose.mats, { pit: kind ? at : null, gooAt: kind ? this.gooAt[kind] : null, waterAt: p.water > 0 ? this.waterAt : null }, T, stir);
     this.washing = took.sand + took.honey;
-    if (this.washing > 0) { took.by.forEach((v, h) => this.cloud(v, RGB[h], h)); this.cloud(took.honey, [214, 156, 58], 7); }
+    if (this.washing > 0) { const many = took.by.filter((v, h) => h && v > this.washing * 0.08).length > 1; took.by.forEach((v, h) => this.cloud(v, RGB[h], h, many && h)); this.cloud(took.honey, [214, 156, 58], 7); }
     for (const [x, y, z] of this.coat.drops.splice(0)) this.emit('drip', { x, y, z });
     // loose grains fall off a sandy body when it moves; plenty stay on
     this.trickle += dt * this.coat.sandy * (p.kind || p.water > 0.3 ? 0 : 3 + moving * 9 + Math.abs(p.vy) * 6); if (this.trickle > 1) { this.trickle = 0; const q = Math.floor(this.rnd() * this.coat.n); if (this.coat.sand[q] > 0.4) this.emit('trickle', { hue: this.coat.hue[q], x: this.coat.world[q * 3], y: this.coat.world[q * 3 + 1], z: this.coat.world[q * 3 + 2] }); }
-    this.murk.ooze(dt, 0.16, 0.09); for (const d of this.dye) d.ooze(dt, 0.16, 0.09);
+    this.murk.ooze(dt, 0.07, 0.10); for (const d of this.dye) d.ooze(dt, 0.07, 0.10);
     for (let i = 0; i < this.murk.h.length; i++) if (this.murk.h[i] > 1) { for (const d of this.dye) d.h[i] /= this.murk.h[i]; this.murk.h[i] = 1; }
     const messy = Math.max(this.coat.sandy, this.coat.sticky); if (messy > 0.12) this.dirty = true;           // a little ring of notes when the last of it is off
     if (this.dirty && messy < 0.004 && p.water < 1.5) { this.dirty = false; this.happy = 2; this.emit('clean', {}); }
@@ -238,7 +238,7 @@ export class Sim {
   churn(pit, r, amount) { if (!pit.grain) return; const F = this.goo[pit.kind]; F.near(this.p.x, this.p.z, r, (i, q) => { F.v[i] = Math.min(1, F.v[i] + amount * (1 - q / r)); }); }
 
   // what the water takes off her clouds it; each colour drifts off to its own side of her
-  cloud(v, rgb, n) { if (v <= 0) return; const p = this.p, a = n * 1.05 + this.time * 0.35, x = p.x + Math.cos(a) * 0.5, z = p.z + Math.sin(a) * 0.5; this.murk.add(x, z, 0.95, v * 7.5); for (let c = 0; c < 3; c++) this.dye[c].add(x, z, 0.95, v * 7.5 * rgb[c] / 255); }
+  cloud(v, rgb, n, apart) { if (v <= 0) return; const p = this.p, a = n * 1.2566 + this.time * 0.5, r = apart ? 0.95 : 0.25, x = p.x + Math.cos(a) * r, z = p.z + Math.sin(a) * r, w = r > 0.5 ? 0.8 : 1; this.murk.add(x, z, w, v * 16); for (let c = 0; c < 3; c++) this.dye[c].add(x, z, w, v * 16 * rgb[c] / 255); }      // the five colours sit round her like petals, or they would all run together into mud
   cloudAt(x, z) { const m = this.murk.sample(x, z); return { much: m, rgb: this.dye.map(d => m > 0.001 ? d.sample(x, z) / m * 255 : 0) }; }
 
   // one footprint, in whatever is on that foot

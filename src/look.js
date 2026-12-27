@@ -246,7 +246,7 @@ export class Look {
     const mat = extend(new THREE.MeshStandardMaterial({ roughness: 0.07, transparent: true, depthWrite: false, envMap: this.shine, envMapIntensity: 1.3 }), { key: 'water', end: this.glassy, uniforms: { uMurk: { value: t } },
       vPars: 'attribute float aIn; varying float vIn; varying vec3 vW;', vMain: 'vIn = aIn; vW = position;', fPars: 'uniform sampler2D uMurk; varying float vIn; varying vec3 vW; float gFoam; float gMurk;',
       color: `
-        vec4 mk = texture2D(uMurk, (vW.xz - vec2(${(F.cx - F.half).toFixed(3)}, ${(F.cz - F.half).toFixed(3)})) / ${(F.half * 2).toFixed(3)}); gMurk = mk.a; vec3 stain = pow(mk.rgb, vec3(2.2)) * .92 + .03;
+        vec4 mk = texture2D(uMurk, (vW.xz - vec2(${(F.cx - F.half).toFixed(3)}, ${(F.cz - F.half).toFixed(3)})) / ${(F.half * 2).toFixed(3)}); gMurk = mk.a; vec3 stain = pow(mk.rgb, vec3(2.2)); stain = max(vec3(0.), mix(vec3(dot(stain, vec3(.3, .6, .1))), stain, 1.35)) * .95 + .02;      // colours thin out in water; this keeps them clear
         vec4 n1 = texture2D(uNoise, vW.xz * .23 + uTime * vec2(.012, .007)), n2 = texture2D(uNoise, vW.xz * .31 - uTime * vec2(.009, .013));
         float murk = smoothstep(.02, .75, gMurk * (.75 + .6 * n1.r)); vec3 clear = mix(${glsl('#7fdcd6')}, ${glsl('#2aa6b8')}, smoothstep(0., 2.6, vIn));
         gFoam = smoothstep(.55, .8, n2.g + .55 * smoothstep(.38, .04, vIn) - .12) * smoothstep(.5, .1, vIn);
