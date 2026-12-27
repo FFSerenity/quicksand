@@ -2,7 +2,7 @@
 // It keeps the pools, the splashes and the coat from Look and replaces the world around them.
 import * as THREE from 'three';
 import { Look, C, glsl, f2, extend, uTime } from './look.js';
-import { HONEY, SAND, POOL, HOUSE, MIDDLE, PLAY_R, TREES, ROCKS, COMBS, SPAWN, poolInside, groundHeight } from './world.js';
+import { HONEY, SAND, RAINBOW, POOL, HOUSE, HUES, MIDDLE, PLAY_R, TREES, ROCKS, COMBS, SPAWN, sandInside, poolInside, groundHeight } from './world.js';
 import { PARTS, PART, FACES, ATLAS, skinAt } from './body.js';
 import { seeded } from './sim.js';
 import { SteamHouse } from './steamhouse.js';
@@ -17,8 +17,8 @@ const fbm = (x, y, n = 4) => { let s = 0, w = 0.5, t = 0; for (let k = 0; k < n;
 // The trodden path from where she starts, between the pools, to the water. 1 in the middle of it.
 const WAY = [[5.6, 19], [5.0, 12.5], [5.4, 7], [5.75, 2.5], [5.5, -1.5], [5.3, -5]];
 const path = (x, z) => { let m = 9; for (let i = 1; i < WAY.length; i++) { const [ax, az] = WAY[i - 1], [bx, bz] = WAY[i], dx = bx - ax, dz = bz - az, t = clamp(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz), 0, 1); m = Math.min(m, Math.hypot(x - ax - dx * t, z - az - dz * t)); } return step(0.95, 0.35, m + (noise(x * 1.3, z * 1.3) - 0.5) * 0.55); };
-const banks = (x, z) => Math.max(HONEY.inside(x, z) + 1.1, SAND.inside(x, z) + 1.35, poolInside(x, z) + 0.75, 1.25 - Math.hypot(x - HOUSE.hatch.x, z - HOUSE.hatch.z), ...HOUSE.walls.map(w => w.r + 0.12 - Math.hypot(x - w.x, z - w.z)));      // > 0: on somebody's bank or under the house, nothing grows
-const lavender = (x, z) => step(0.56, 0.66, fbm(x * 0.13 + 3, z * 0.13 + 8, 3)) * step(-1.1, -2.2, Math.max(HONEY.inside(x, z), SAND.inside(x, z), poolInside(x, z))) * (1 - path(x, z));
+const banks = (x, z) => Math.max(HONEY.inside(x, z) + 1.1, sandInside(x, z) + 1.35, poolInside(x, z) + 0.75, 1.25 - Math.hypot(x - HOUSE.hatch.x, z - HOUSE.hatch.z), ...HOUSE.walls.map(w => w.r + 0.12 - Math.hypot(x - w.x, z - w.z)));      // > 0: on somebody's bank or under the house, nothing grows
+const lavender = (x, z) => step(0.56, 0.66, fbm(x * 0.13 + 3, z * 0.13 + 8, 3)) * step(-1.1, -2.2, Math.max(HONEY.inside(x, z), sandInside(x, z), poolInside(x, z))) * (1 - path(x, z));
 
 // plants all sway in the same wind and lean away from her
 const WIND = `
@@ -65,13 +65,13 @@ export class Painted extends Look {
 
   // ---- the land ----
   ground() {
-    this.fineness = 190; super.ground(); const g = this.groundMesh.geometry, p = g.attributes.position, way = new Float32Array(p.count); for (let i = 0; i < p.count; i++) way[i] = path(p.getX(i), p.getZ(i)); g.setAttribute('aWay', new THREE.BufferAttribute(way, 1));
-    const m = g.index.array, keep = []; for (let i = 0; i < m.length; i += 3) if (Math.hypot(p.getX(m[i]) - MIDDLE.x, p.getZ(m[i]) - MIDDLE.z) < 17.2) keep.push(m[i], m[i + 1], m[i + 2]); g.setIndex(keep);
+    this.fineness = 212; super.ground(); const g = this.groundMesh.geometry, p = g.attributes.position, way = new Float32Array(p.count); for (let i = 0; i < p.count; i++) way[i] = path(p.getX(i), p.getZ(i)); g.setAttribute('aWay', new THREE.BufferAttribute(way, 1));
+    const m = g.index.array, keep = []; for (let i = 0; i < m.length; i += 3) if (Math.hypot(p.getX(m[i]) - MIDDLE.x, p.getZ(m[i]) - MIDDLE.z) < PLAY_R + 2.6) keep.push(m[i], m[i + 1], m[i + 2]); g.setIndex(keep);
   }
   get groundMore() { return ['attribute float aWay; varying float vWay;', 'vWay = aWay;', 'varying float vWay;']; }
 
   hills() {
-    const A = 150, R = 46, pos = [], idx = []; for (let j = 0; j <= R; j++) for (let i = 0; i <= A; i++) { const d = 16.6 + (j / R) ** 1.7 * 92, a = i / A * Math.PI * 2, x = MIDDLE.x + Math.sin(a) * d, z = MIDDLE.z + Math.cos(a) * d; pos.push(x, groundHeight(x, z) - (j < 2 ? 0.03 : 0), z); }
+    const A = 150, R = 46, pos = [], idx = []; for (let j = 0; j <= R; j++) for (let i = 0; i <= A; i++) { const d = PLAY_R + 2 + (j / R) ** 1.7 * 92, a = i / A * Math.PI * 2, x = MIDDLE.x + Math.sin(a) * d, z = MIDDLE.z + Math.cos(a) * d; pos.push(x, groundHeight(x, z) - (j < 2 ? 0.03 : 0), z); }
     for (let j = 0; j < R; j++) for (let i = 0; i < A; i++) { const a = j * (A + 1) + i, b = a + A + 1; idx.push(a, b, a + 1, b, b + 1, a + 1); }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
     const mat = extend(new THREE.MeshLambertMaterial(), { key: 'country', vPars: 'varying vec3 vW;', vMain: 'vW = position;', fPars: 'varying vec3 vW;', color: `
@@ -124,6 +124,17 @@ export class Painted extends Look {
     const woodM = extend(new THREE.MeshLambertMaterial(), { key: 'wood', vPars: 'varying vec3 vP; varying vec3 vN2;', vMain: 'vP = position; vN2 = mat3(instanceMatrix) * normal;', fPars: 'varying vec3 vP; varying vec3 vN2;', bump: 'normal = normalize((viewMatrix * vec4(normalize(vP * vec3(1., 1.3, 1.) + vec3(0., .25, 0.)), 0.)).xyz);', color: 'vec4 t = texture2D(uNoise, vec2(atan(vP.x, vP.z) * .42, vP.y * .55)), t2 = texture2D(uNoise, vP.xz * 1.1 + vP.y * .7); float lf = t.g * .55 + t2.g * .45; diffuseColor.rgb *= mix(.46, 1.24, smoothstep(-.6, .9, vP.y + (lf - .5) * 2.2)) * (.74 + .52 * lf);' }); for (const s of slices) for (const [geo, some] of [[near, s.filter(w => Math.hypot(w[0] - MIDDLE.x, w[2] - MIDDLE.z) < 60)], [far, s.filter(w => Math.hypot(w[0] - MIDDLE.x, w[2] - MIDDLE.z) >= 60)]]) if (some.length) fill(geo, woodM, some).computeBoundingSphere();
   }
 
+  // The rainbow pool: its five colours lie on top of each other like sand in a bottle. On the surface they are stirred into one slow whirl;
+  // a dent shows the layers one inside the other.
+  quicksand() {
+    super.quicksand(); const [a, b, c, d, e] = RAINBOW.layers.map(h => glsl(HUES[h]));
+    this.rainbowMesh = this.sandPool(RAINBOW, 'rainbow', `
+        vec3 L[5]; L[0] = ${a}; L[1] = ${b}; L[2] = ${c}; L[3] = ${d}; L[4] = ${e}; float dith = (gG.r - .5) * .34 + (n2.g - .5) * .5;
+        float w = fract(atan(p.y, p.x) / 6.28318 + rr * .19 + (n1.r - .5) * .42 - uTime * .0035) * 5. + dith; int i = int(mod(w, 5.));
+        float g = clamp((vDent - .015) / .20, 0., .999) * 5. + dith * .7; int j = int(clamp(g, 0., 4.9)); float dug = smoothstep(.012, .035, vDent + (gG.r - .5) * .012);
+        c = tinted(mix(L[i], L[j], step(.5, dug)) * (.90 + .20 * n2.r));`);
+  }
+
   // ---- close by ----
   plants() {
     this.trees(); this.meadow(); this.stones();
@@ -174,15 +185,17 @@ export class Painted extends Look {
     this.patches = []; const lay = (geo, mat, spots, cell, far) => { const cells = new Map(); for (const s of spots) { const k = Math.floor(s[0] / cell) + ',' + Math.floor(s[1] / cell); (cells.get(k) || cells.set(k, []).get(k)).push(s); } for (const list of cells.values()) { list.sort(() => r() - 0.5); const m = new THREE.InstancedMesh(geo, mat, list.length); list.forEach(([x, z, w, h, col], i) => { m.setMatrixAt(i, M.compose(P.set(x, groundHeight(x, z) - 0.01, z), Q.setFromAxisAngle(Y, r() * 6.283), S.set(w, h, w))); m.setColorAt(i, col); }); m.receiveShadow = true; m.computeBoundingSphere(); this.scene.add(m); this.patches.push({ m, all: list.length, far, at: m.boundingSphere.center.clone() }); } };
     const g1 = C('#6faa3e'), g2 = C('#a6cf56'), g3 = C('#d3d46c'), g4 = C('#4f9a4a'), tint = (x, z) => { const n = fbm(x * 0.22, z * 0.22, 3), c = g1.clone().lerp(g2, step(0.3, 0.7, n)); return c.lerp(g3, step(0.58, 0.75, noise(x * 0.35 + 9, z * 0.35)) * 0.6).lerp(g4, step(0.62, 0.8, noise(x * 0.18 + 30, z * 0.18 + 5)) * 0.6); };
     const grass = [], laven = [], flower = [], outer = [], lavOut = [];
-    for (let z = MIDDLE.z - 17; z < MIDDLE.z + 17; z += 0.23) for (let x = MIDDLE.x - 17; x < MIDDLE.x + 17; x += 0.23) { const X = x + (r() - 0.5) * 0.23, Z = z + (r() - 0.5) * 0.23, d = Math.hypot(X - MIDDLE.x, Z - MIDDLE.z); if (d > 17 || banks(X, Z) > (noise(X * 2, Z * 2) - 0.5) * 0.35 || path(X, Z) > 0.25 + r() * 0.5) continue; const l = lavender(X, Z); if (r() < l * 0.85) { if (r() < 0.55) laven.push([X, Z, 0.9 + r() * 0.35, 0.40 + r() * 0.17, C('#ffffff').multiplyScalar(0.85 + r() * 0.3)]); continue; } const h = 0.15 + r() * 0.08 + noise(X * 0.5, Z * 0.5) * 0.09; grass.push([X, Z, 0.95 + r() * 0.35, h, tint(X, Z)]); }
-    for (let i = 0; i < 9000 && flower.length < 640; i++) { const a = r() * 6.283, d = Math.sqrt(r()) * 17, x = MIDDLE.x + Math.cos(a) * d, z = MIDDLE.z + Math.sin(a) * d; if (banks(x, z) > -0.15 || path(x, z) > 0.2 || noise(x * 0.55 + 50, z * 0.55) < 0.56) continue; const s = 0.26 + r() * 0.12; flower.push([x, z, s, 0.26 + r() * 0.14, C(['#ffffff', '#fff6e0', '#ffe27a', '#ff9db4', '#ff8068', '#bcd0ff'][noise(x * 0.4, z * 0.4 + 70) * 7.5 % 6 | 0])]); }
-    for (let i = 0; i < 9500; i++) { const a = r() * 6.283, d = 16.8 + (r() ** 1.35) * 25, x = MIDDLE.x + Math.cos(a) * d, z = MIDDLE.z + Math.sin(a) * d, s = 1.5 + (d - 16) * 0.05; if (fbm(x * 0.13 + 3, z * 0.13 + 8, 3) > 0.6) lavOut.push([x, z, s * 1.1, 0.5 + r() * 0.2, C('#ffffff')]); else outer.push([x, z, s * 1.25, 0.30 + r() * 0.16, tint(x, z)]); }
+    const E = PLAY_R + 2.4; for (let z = MIDDLE.z - E; z < MIDDLE.z + E; z += 0.235) for (let x = MIDDLE.x - E; x < MIDDLE.x + E; x += 0.235) { const X = x + (r() - 0.5) * 0.23, Z = z + (r() - 0.5) * 0.23, d = Math.hypot(X - MIDDLE.x, Z - MIDDLE.z); if (d > E || banks(X, Z) > (noise(X * 2, Z * 2) - 0.5) * 0.35 || path(X, Z) > 0.25 + r() * 0.5) continue; const l = lavender(X, Z); if (r() < l * 0.85) { if (r() < 0.55) laven.push([X, Z, 0.9 + r() * 0.35, 0.40 + r() * 0.17, C('#ffffff').multiplyScalar(0.85 + r() * 0.3)]); continue; } const h = 0.15 + r() * 0.08 + noise(X * 0.5, Z * 0.5) * 0.09; grass.push([X, Z, 0.95 + r() * 0.35, h, tint(X, Z)]); }
+    for (let i = 0; i < 9000 && flower.length < 640; i++) { const a = r() * 6.283, d = Math.sqrt(r()) * E, x = MIDDLE.x + Math.cos(a) * d, z = MIDDLE.z + Math.sin(a) * d; if (banks(x, z) > -0.15 || path(x, z) > 0.2 || noise(x * 0.55 + 50, z * 0.55) < 0.56) continue; const s = 0.26 + r() * 0.12; flower.push([x, z, s, 0.26 + r() * 0.14, C(['#ffffff', '#fff6e0', '#ffe27a', '#ff9db4', '#ff8068', '#bcd0ff'][noise(x * 0.4, z * 0.4 + 70) * 7.5 % 6 | 0])]); }
+    for (let i = 0; i < 9500; i++) { const a = r() * 6.283, d = PLAY_R + 2.2 + (r() ** 1.35) * 24, x = MIDDLE.x + Math.cos(a) * d, z = MIDDLE.z + Math.sin(a) * d, s = 1.5 + (d - 16) * 0.05; if (fbm(x * 0.13 + 3, z * 0.13 + 8, 3) > 0.6) lavOut.push([x, z, s * 1.1, 0.5 + r() * 0.2, C('#ffffff')]); else outer.push([x, z, s * 1.25, 0.30 + r() * 0.16, tint(x, z)]); }
     lay(tuft, grassM, grass, 6.9, 26); lay(tuftFar, grassM, outer, 21, 60); lay(lav, lavM, laven, 12, 26); lay(lavFar, lavM, lavOut, 21, 60); lay(daisy, daisyM, flower, 17, 30); this.lush = 1;
   }
 
   stones() {
-    const all = { pos: [], nor: [], col: [] }, rock = (x, z, s, seed, flat = 0.72) => { const g = new THREE.IcosahedronGeometry(1, s > 0.2 ? 4 : 1), p = g.attributes.position, col = [], c = new THREE.Color(); for (let i = 0; i < p.count; i++) { const X = p.getX(i), Yy = p.getY(i), Z = p.getZ(i), k = 0.86 + (fbm(X * 1.3 + seed, Yy * 1.3 + Z * 1.1 + seed, 3) - 0.4) * 0.75; p.setXYZ(i, X * k * s, Math.max(-0.3, Yy) * k * s * flat, Z * k * s); } const f = this.weld(g); const n = f.attributes.normal, q = f.attributes.position; for (let i = 0; i < q.count; i++) { const moss = step(0.55, 0.85, n.getY(i) + (fbm(q.getX(i) * 5 + seed, q.getZ(i) * 5, 2) - 0.5) * 0.7); c.set('#a7a39b').lerp(C('#7d7f86'), fbm(q.getX(i) * 3, q.getY(i) * 6 + seed, 2) * 0.8).lerp(C('#87a951'), moss * 0.85); col.push(c.r, c.g, c.b); } f.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); f.rotateY(seed); f.translate(x, 0.02, z); const o = f.toNonIndexed(); all.pos.push(...o.attributes.position.array); all.nor.push(...o.attributes.normal.array); all.col.push(...o.attributes.color.array); };
+    const all = { pos: [], nor: [], col: [] }, rock = (x, z, s, seed, flat = 0.72, paint = null) => { const g = new THREE.IcosahedronGeometry(1, s > 0.2 ? 4 : paint ? 2 : 1), p = g.attributes.position, col = [], c = new THREE.Color(); for (let i = 0; i < p.count; i++) { const X = p.getX(i), Yy = p.getY(i), Z = p.getZ(i), k = 0.86 + (fbm(X * 1.3 + seed, Yy * 1.3 + Z * 1.1 + seed, 3) - 0.4) * 0.75; p.setXYZ(i, X * k * s, Math.max(-0.3, Yy) * k * s * flat, Z * k * s); } const f = this.weld(g); const n = f.attributes.normal, q = f.attributes.position; for (let i = 0; i < q.count; i++) { const moss = step(0.55, 0.85, n.getY(i) + (fbm(q.getX(i) * 5 + seed, q.getZ(i) * 5, 2) - 0.5) * 0.7); c.set('#a7a39b').lerp(C('#7d7f86'), fbm(q.getX(i) * 3, q.getY(i) * 6 + seed, 2) * 0.8).lerp(C('#87a951'), moss * 0.85); if (paint) c.copy(paint).multiplyScalar(0.86 + 0.28 * n.getY(i)); col.push(c.r, c.g, c.b); } f.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); f.rotateY(seed); f.translate(x, 0.02, z); const o = f.toNonIndexed(); all.pos.push(...o.attributes.position.array); all.nor.push(...o.attributes.normal.array); all.col.push(...o.attributes.color.array); };
     ROCKS.forEach((r, i) => { rock(r.x, r.z, r.r * 1.25, i * 3.1 + 1, r.h / r.r * 0.72); rock(r.x + r.r * 1.15, r.z + r.r * 0.5, r.r * 0.5, i * 2.3 + 5); }); const q = seeded(91); for (let i = 0; i < 34; i++) { const a = q() * 6.283, x = SAND.x + Math.cos(a) * 5.3, z = SAND.z + Math.sin(a) * 5.3, k = SAND.inside(x, z); if (k < -0.2 && k > -1.5) rock(x, z, 0.05 + q() * 0.10, i); }
+    // round the rainbow pool: painted pebbles, like sweets
+    for (let i = 0; i < 46; i++) { const a = i / 46 * 6.283 + q() * 0.08, rr = RAINBOW.r + 0.52 + q() * 0.5, x = RAINBOW.x + Math.cos(a) * rr, z = RAINBOW.z + Math.sin(a) * rr, k = RAINBOW.inside(x, z); if (k < -0.25 && k > -1.3) rock(x, z, 0.10 + q() * 0.09, i + 3, 0.7, C(HUES[RAINBOW.layers[i % 5]]).lerp(C('#ffffff'), 0.18)); }
     { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(all.pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(all.nor, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(all.col, 3)); const m = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true })); m.castShadow = m.receiveShadow = true; this.scene.add(m); }
     // straw beehives on stools
     const pts = []; for (let i = 0; i <= 44; i++) { const t = i / 44, w = Math.sqrt(Math.max(0, 1 - Math.max(0, t * 1.02 - 0.02) ** 2.6)); pts.push(new THREE.Vector2(Math.max(0.001, (0.5 * w) * (1 + 0.055 * Math.abs(Math.sin(t * 22)))), t * 0.86)); } const hive = new THREE.LatheGeometry(pts, 36), straw = extend(new THREE.MeshLambertMaterial({ color: '#e2ac4c' }), { key: 'straw', vPars: 'varying vec3 vP;', vMain: 'vP = position;', fPars: 'varying vec3 vP;', color: 'float turn = atan(vP.x, vP.z); diffuseColor.rgb *= (.70 + .55 * texture2D(uNoise, vec2(turn * 1.6 + vP.y * 3., vP.y * 1.2)).g) * (.72 + .36 * abs(sin(vP.y / .86 * 22.)));' });
@@ -254,6 +267,7 @@ export class Painted extends Look {
     for (const q of this.patches) { const d = Math.hypot(q.at.x - cam.pos.x, q.at.z - cam.pos.z); q.m.count = Math.ceil(q.all * this.lush * clamp(1.25 - d / q.far, 0.3, 1)); }
     for (const b of this.balloons) { const { y, x, n } = b.userData; b.position.y = y + Math.sin(t * 0.25 + n * 2) * 0.7; b.position.x = x + Math.sin(t * 0.03 + n) * 5; b.rotation.y = t * 0.03 + n; }
     const hidden = this.sim.cannon && this.sim.cannon.phase === 'up'; for (const m of this.parts) m.visible = !hidden;
+    if (this.sim.goo.rainbow.busy > -0.5) this.rainbowMesh.userData.follow();
     this.steam.draw(dt); super.draw(dt, cam);
   }
 }

@@ -34,24 +34,25 @@ function tone(type, f0, f1, dur, vol, at = 0, bend) {
 }
 const blip = (f, at, vol) => tone('sine', f, f * rnd(1.7, 2.3), 0.07, vol, at);
 
+const dry = e => !!e.kind && e.kind !== 'honey';      // every pool but the honey is sand
 const SOUNDS = {
   heave(e) {
     const k = 1 - 0.45 * e.deep;
-    if (e.kind === 'sand') { sift(1500, 3400, 0.26, 1.5); hiss('lowpass', 700, 220, 0.16, 0.3, 1, 0.02); tone('sine', 78 * k, 130 * k, 0.15, 0.35); return; }
+    if (dry(e)) { sift(1500, 3400, 0.26, 1.5); hiss('lowpass', 700, 220, 0.16, 0.3, 1, 0.02); tone('sine', 78 * k, 130 * k, 0.15, 0.35); return; }
     hiss('bandpass', 210 * k, 640 * k, 0.24, 0.55, 6); hiss('lowpass', 420, 130, 0.2, 0.3, 1, 0.06); tone('sine', 70 * k, 150 * k, 0.24, 0.55);           // a wet suck, a low push, a few slow bubbles
     for (let n = 0; n < 3; n++) blip(rnd(170, 330) * k, 0.07 + n * rnd(0.04, 0.08), 0.12);
   },
   pop(e) {
-    if (e.kind === 'sand') { tone('sine', 150, 420, 0.11, 0.55, 0, 0.07); sift(1800, 4200, 0.5, 1.4, 0.02); sift(3000, 1600, 0.5, 0.8, 0.3); return; }
+    if (dry(e)) { tone('sine', 150, 420, 0.11, 0.55, 0, 0.07); sift(1800, 4200, 0.5, 1.4, 0.02); sift(3000, 1600, 0.5, 0.8, 0.3); return; }
     tone('sine', 150, 700, 0.15, 0.8, 0, 0.08); hiss('bandpass', 420, 1500, 0.11, 0.5, 3); for (let n = 0; n < 5; n++) tone('sine', rnd(300, 420) + n * 60, rnd(140, 200), 0.09, 0.09, 0.12 + n * 0.06);      // out with a pop, and the threads let go one by one
   },
   plunge(e) {
     const k = Math.min(1, e.speed / 7);
-    if (e.kind === 'sand') { sift(3600, 1300, 0.3 + 0.4 * k, 0.5 + 1.7 * k); hiss('lowpass', 1100, 200, 0.2 + 0.15 * k, 0.12 + 0.5 * k); if (k > 0.35) { tone('sine', 120, 50, 0.2, 0.6 * k); sift(2600, 1500, 0.6, 0.6 * k, 0.3); } return; }
+    if (dry(e)) { sift(3600, 1300, 0.3 + 0.4 * k, 0.5 + 1.7 * k); hiss('lowpass', 1100, 200, 0.2 + 0.15 * k, 0.12 + 0.5 * k); if (k > 0.35) { tone('sine', 120, 50, 0.2, 0.6 * k); sift(2600, 1500, 0.6, 0.6 * k, 0.3); } return; }
     hiss('lowpass', 900, 130, 0.3 + 0.35 * k, 0.2 + 0.75 * k); if (k > 0.35) { tone('sine', 115, 40, 0.38, 0.75 * k); for (let n = 0; n < 4; n++) blip(rnd(110, 230), 0.22 + n * rnd(0.07, 0.13), 0.12); }
   },
-  wade(e) { if (e.kind === 'sand') { sift(1700, 2800, 0.34, 0.9); return; } hiss('bandpass', rnd(200, 280), 420, 0.26, 0.24, 4); if (Math.random() < 0.6) blip(rnd(140, 240), 0.1, 0.09); },
-  bubble(e) { if (e.kind === 'sand') { sift(1400, 2600, 0.16, 0.9); tone('sine', rnd(110, 150), rnd(210, 280), 0.09, 0.25); return; } tone('sine', rnd(95, 150), rnd(260, 380), 0.14, 0.38); hiss('bandpass', 380, 800, 0.06, 0.12, 3, 0.1); },
+  wade(e) { if (dry(e)) { sift(1700, 2800, 0.34, 0.9); return; } hiss('bandpass', rnd(200, 280), 420, 0.26, 0.24, 4); if (Math.random() < 0.6) blip(rnd(140, 240), 0.1, 0.09); },
+  bubble(e) { if (dry(e)) { sift(1400, 2600, 0.16, 0.9); tone('sine', rnd(110, 150), rnd(210, 280), 0.09, 0.25); return; } tone('sine', rnd(95, 150), rnd(260, 380), 0.14, 0.38); hiss('bandpass', 380, 800, 0.06, 0.12, 3, 0.1); },
   drip() { if (Math.random() < 0.5) blip(rnd(380, 620), 0, 0.03); },
   burp(e) {
     const t = ac.currentTime, o = ac.createOscillator(), w = ac.createOscillator(), wg = ac.createGain(), f = ac.createBiquadFilter(), g = ac.createGain();
@@ -77,6 +78,6 @@ export function play(e) { if (ac && ac.state === 'running' && !muted && SOUNDS[e
 let chirp = 3;
 export function hum(dt, s) {                    // the quiet sounds that go on all the time
   if (!ac || ac.state !== 'running') return; const p = s.p, t = ac.currentTime, set = (l, v) => l.gain.setTargetAtTime(v, t, 0.12), v = Math.hypot(p.vx, p.vz);
-  const busy = 0.035 + Math.min(0.1, Math.abs(p.vy) * 0.12 + v * 0.08); set(loops.honey, p.kind === 'honey' ? busy : 0); set(loops.sand, p.kind === 'sand' ? busy * 3.2 : Math.min(0.12, s.coat.sandy * v * 0.05)); set(loops.water, p.water > 0.1 ? 0.03 + Math.min(0.12, v * 0.04 + (s.washing || 0) * 14) : 0.006);
+  const busy = 0.035 + Math.min(0.1, Math.abs(p.vy) * 0.12 + v * 0.08); set(loops.honey, p.kind === 'honey' ? busy : 0); set(loops.sand, p.kind && p.kind !== 'honey' ? busy * 3.2 : Math.min(0.12, s.coat.sandy * v * 0.05)); set(loops.water, p.water > 0.1 ? 0.03 + Math.min(0.12, v * 0.04 + (s.washing || 0) * 14) : 0.006);
   if ((chirp -= dt) < 0) { chirp = rnd(4, 11); const f = rnd(2300, 3400), n = 2 + (Math.random() * 3 | 0); for (let i = 0; i < n; i++) tone('sine', f * rnd(0.94, 1.06), f * rnd(1.05, 1.3), 0.08, 0.014, i * rnd(0.1, 0.15)); }
 }

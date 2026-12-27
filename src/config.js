@@ -22,6 +22,7 @@ export const T = {
     speed: 0.3,          // walking speed at hip depth, as a share of walkSpeed
   },
   sand: { sinkShallow: 0.21, sinkDeep: 0.12, drag: 6.6, tapLift: 0.13, tapLiftDeep: 0.115, tapHold: 0.8, popDepth: 0.32, popJump: 0.86, speed: 0.36 },
+  get rainbow() { return this.sand; },      // the rainbow pool is the same sand
   tapGap: 0.22,        // taps closer together than this don't count twice (s)
   rimHelp: 1.5,        // a tap lifts this much more when she is pushing against the edge
   burpAfter: 3.5,      // completely under and not jumping for this long: it spits her out (s)

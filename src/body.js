@@ -3,6 +3,10 @@
 // "am I under the sand? the honey? the water?" -- which is why the line on her always matches how deep she really went.
 import { Matrix4, Vector3, Euler, Quaternion } from 'three';
 import { PAINTED } from './config.js';
+import { HUES } from './world.js';
+
+// red, green, blue of each sand colour, 0..255
+export const RGB = HUES.map(h => h ? [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)) : [224, 178, 110]);
 
 const TEXEL = 0.04;            // one dot of the coat = 4 cm
 
@@ -74,8 +78,11 @@ export class Coat {
     this.rnd = rnd;
     const n = this.n = ATLAS.tiles.reduce((a, t) => a + t.nu * t.nv, 0);
     this.part = new Uint8Array(n); this.pos = new Float32Array(n * 3); this.slot = new Uint32Array(n);
-    this.world = new Float32Array(n * 3); this.vary = new Float32Array(n);
+    this.world = new Float32Array(n * 3); this.vary = new Float32Array(n); this.wave = new Float32Array(n);
     this.sand = new Float32Array(n); this.wet = new Float32Array(n); this.honey = new Float32Array(n); this.runT = 0; this.gather = 0; this.drops = [];
+    // the colour of the sand on each dot: its number, how it looks right now (it changes over softly; the 4th value is 0 for plain sand), and how
+    // deep the dot has been in the rainbow pool since she last came to it
+    this.hue = new Uint8Array(n); this.tint = new Float32Array(n * 4); this.deep = new Float32Array(n); this.tints = new Uint8Array(ATLAS.w * ATLAS.h * 4); this.by = new Float32Array(HUES.length);
     this.pixels = new Uint8Array(ATLAS.w * ATLAS.h * 4);
     this.range = PARTS.map(() => [n, 0]);
     let k = 0;
@@ -88,15 +95,19 @@ export class Coat {
         else { q[f.u] = (i / (t.nu - 1) - 0.5) * p.size[f.u] * f.du; q[f.v] = (j / (t.nv - 1) - 0.5) * p.size[f.v] * f.dv; q[f.w] = 0.5 * p.size[f.w] * f.out; }
         this.part[k] = t.pi; this.slot[k] = ((t.y + j) * ATLAS.w + t.x + i) * 4;
         this.pos[k * 3] = q[0]; this.pos[k * 3 + 1] = q[1]; this.pos[k * 3 + 2] = q[2];
-        this.vary[k] = rnd();
+        this.vary[k] = rnd(); this.wave[k] = 0.035 * Math.sin(q[0] * 13 + t.pi * 2) + 0.03 * Math.sin(q[2] * 16 + q[0] * 5 + 1);      // so that the edges of the layers are not ruler-straight
       }
       this.range[t.pi][1] = k;
     }
   }
 
-  // place: { kind: 'honey' | 'sand', gooAt(x,z), waterAt(x,z) }: what she is in, if anything. Returns how much the water took off.
+  // give dot k sand of colour h; quick: 1 at once, less = part of the way there
+  colour(k, h, quick) { this.hue[k] = h; const t = this.tint, a = k * 4, c = RGB[h]; if (h) { if (t[a + 3] < 0.02) { t[a] = c[0]; t[a + 1] = c[1]; t[a + 2] = c[2]; } else for (let q = 0; q < 3; q++) t[a + q] += (c[q] - t[a + q]) * quick; } t[a + 3] += ((h ? 1 : 0) - t[a + 3]) * quick; }
+  forget() { this.deep.fill(0); }                            // she has left: the next dip starts from the top again
+
+  // place: { pit, gooAt(x,z), waterAt(x,z) }: what she is in, if anything. Returns how much the water took off, sand also by colour.
   update(dt, mats, place, T, stir) {
-    const { n, part, pos, world, sand, wet, honey, vary } = this, inHoney = place.kind === 'honey';
+    const { n, part, pos, world, sand, wet, honey, vary } = this, pit = place.pit, inHoney = !!pit && !pit.grain, soon = 1 - Math.exp(-7 * dt), by = this.by.fill(0);
     const stick = 1 - Math.exp(-T.stickRate * dt), damp = 1 - Math.exp(-3 * dt), soak = 1 - Math.exp(-1.6 * dt), move = (1 + T.washMove * stir) * dt, wash = T.washRate * move, washH = T.washHoney * move, dry = dt / T.dryTime;
     let takenS = 0, takenH = 0, sandy = 0, sticky = 0;
     for (let k = 0; k < n; k++) {
@@ -107,21 +118,25 @@ export class Coat {
       const wz = world[a + 2] = e[2] * x + e[6] * y + e[10] * z + e[14];
       if (place.gooAt && wy < 0.4 && wy < place.gooAt(wx, wz)) {
         if (inHoney) { honey[k] += (1 - honey[k]) * stick; if (sand[k] > 0.5) sand[k] += (0.5 - sand[k]) * soak; wet[k] -= wet[k] * damp; }       // honey goes over whatever is there
-        else { sand[k] += (0.8 + 0.2 * Math.max(wet[k], Math.min(1, honey[k] * 3)) - sand[k]) * stick; if (honey[k] > 0.3) honey[k] += (0.3 - honey[k]) * soak; wet[k] += (0.28 - wet[k]) * damp; }   // sand sticks best to honey or water
+        else {
+          const fresh = sand[k] < 0.06; let h;
+          if (pit.layers) { const d = pit.level(wx, wz) - wy; if (d > this.deep[k]) this.deep[k] = d; const at = this.deep[k] + this.wave[k]; let i = 0; while (i < pit.floors.length && at > pit.floors[i]) i++; h = pit.layers[i]; } else h = pit.hue(wx, wz);
+          this.colour(k, h, fresh ? 1 : soon); sand[k] += (0.8 + 0.2 * Math.max(wet[k], Math.min(1, honey[k] * 3)) - sand[k]) * stick; if (honey[k] > 0.3) honey[k] += (0.3 - honey[k]) * soak; wet[k] += (0.28 - wet[k]) * damp;   // sand sticks best to honey or water
+        }
         continue;
       }
       if (place.waterAt && wy < 0.6) {
         const over = wy - place.waterAt(wx, wz);
         if (over < 0.14) {                                   // under water, or where the little waves lap
           const w = (over < 0 ? 1 : 0.4) * (0.6 + 0.8 * vary[k]), a1 = Math.min(sand[k], wash * w), a2 = Math.min(honey[k], washH * w);
-          sand[k] -= a1; takenS += a1; honey[k] -= a2; takenH += a2; wet[k] = 1;
+          sand[k] -= a1; takenS += a1; by[this.hue[k]] += a1; if (sand[k] < 0.04 && this.hue[k]) { this.hue[k] = 0; this.tint[k * 4 + 3] = 0; } honey[k] -= a2; takenH += a2; wet[k] = 1;
           continue;
         }
       }
       if (wet[k] > 0) wet[k] = Math.max(0, wet[k] - dry * (0.6 + 0.8 * vary[k]));
     }
     this.sandy = sandy / n; this.sticky = sticky / n;        // how much of her is sandy, and how much is honeyed, 0 to 1
-    this.took = { sand: takenS / n, honey: takenH / n };
+    for (let h = 0; h < by.length; h++) by[h] /= n; this.took = { sand: takenS / n, honey: takenH / n, by };
     if (this.sticky > 0) this.run(dt, T, place);
     return this.took;
   }
@@ -148,16 +163,16 @@ export class Coat {
   }
 
   // Specks thrown up on her by a splash: small blobs on whatever is between y0 and y1.
-  speckle(count, y0, y1, kind) {
+  speckle(count, y0, y1, kind, hues) {
     const to = kind === 'honey' ? this.honey : this.sand;
     for (let c = 0; c < count; c++) {
       let k = -1;
       for (let tries = 0; tries < 12 && k < 0; tries++) { const q = Math.floor(this.rnd() * this.n), y = this.world[q * 3 + 1]; if (y > y0 && y < y0 + (y1 - y0) * this.rnd()) k = q; }
       if (k < 0) continue;
-      const r = 0.045 + 0.06 * this.rnd(), p = this.pos, a = k * 3, [s, e] = this.range[this.part[k]];
+      const r = 0.045 + 0.06 * this.rnd(), p = this.pos, a = k * 3, [s, e] = this.range[this.part[k]], h = hues ? hues[Math.floor(this.rnd() * hues.length)] : 0;
       for (let q = s; q < e; q++) {
         const d = Math.hypot(p[q * 3] - p[a], p[q * 3 + 1] - p[a + 1], p[q * 3 + 2] - p[a + 2]);
-        if (d < r) to[q] = Math.max(to[q], 0.8 * (1 - (d / r) ** 3));
+        if (d < r) { const v = 0.8 * (1 - (d / r) ** 3); if (kind !== 'honey' && v > to[q]) this.colour(q, h, 1); to[q] = Math.max(to[q], v); }
       }
     }
   }
@@ -170,8 +185,8 @@ export class Coat {
   coverage(filter, what) { let c = 0, m = 0; for (let k = 0; k < this.n; k++) if (!filter || filter(k)) { m++; if ((what !== 'honey' && this.sand[k] > 0.25) || (what !== 'sand' && this.honey[k] > 0.15)) c++; } return m ? c / m : 0; }
 
   toPixels() {
-    const { pixels, slot, sand, wet, honey, n } = this;
-    for (let k = 0; k < n; k++) { const s = slot[k]; pixels[s] = sand[k] * 255; pixels[s + 1] = wet[k] * 255; pixels[s + 2] = Math.min(255, honey[k] * 170); pixels[s + 3] = 255; }
+    const { pixels, slot, sand, wet, honey, n, tint, tints } = this;
+    for (let k = 0; k < n; k++) { const s = slot[k]; pixels[s] = sand[k] * 255; pixels[s + 1] = wet[k] * 255; pixels[s + 2] = Math.min(255, honey[k] * 170); pixels[s + 3] = 255; const a = k * 4; tints[s] = tint[a]; tints[s + 1] = tint[a + 1]; tints[s + 2] = tint[a + 2]; tints[s + 3] = tint[a + 3] * 255; }
     return pixels;
   }
 }

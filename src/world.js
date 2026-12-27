@@ -6,18 +6,28 @@ const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a
 // A roundish pool. inside(x, z): how far inside the edge a point is -- positive inside, 0 on the edge, negative outside.
 const blob = (x, z, r, waves) => ({ x, z, r, inside(px, pz) { const dx = px - x, dz = pz - z, a = Math.atan2(dz, dx); let q = r - Math.hypot(dx, dz); for (const [n, size, turn] of waves) q += size * Math.sin(n * a + turn); return q; } });
 
-// The two pools she can get stuck in. level: the resting surface; sag: how much lower it is in the middle.
+// The colours sand comes in, by number. 0 is sand as it is.
+export const HUES = [null, '#9a6be0', '#f87fb2', '#fb9640', '#f9d53f', '#3fc3d8'], [PLAIN, PURPLE, PINK, ORANGE, YELLOW, BLUE] = [0, 1, 2, 3, 4, 5];
+
+// The pools she can get stuck in. level: the resting surface; sag: how much lower it is in the middle; grain: it is sand.
 export const HONEY = Object.assign(blob(0, 0, 4.3, [[3, 0.32, 1], [5, 0.16, 0.4]]), { kind: 'honey', depth: 3.2, y: -0.12, sag: 0 });
-export const SAND = Object.assign(blob(10.9, 0.4, 4.4, [[2, 0.3, 0.6], [5, 0.15, 2.1]]), { kind: 'sand', depth: 3.4, y: -0.1, sag: 0.16 });
-export const PITS = [HONEY, SAND];
+export const SAND = Object.assign(blob(10.9, 0.4, 4.4, [[2, 0.3, 0.6], [5, 0.15, 2.1]]), { kind: 'sand', grain: true, depth: 3.4, y: -0.1, sag: 0.16 });
+// One half of the quicksand is purple. The two halves wind into each other like a slow whirl; > 0 is the purple side.
+SAND.side = (x, z) => { const dx = x - SAND.x, dz = z - SAND.z; return Math.sin(Math.atan2(dz, dx) - 2.0 - Math.hypot(dx, dz) * 0.42) * Math.min(1, Math.hypot(dx, dz) / 0.5); };
+SAND.hue = (x, z) => SAND.side(x, z) > 0 ? PURPLE : PLAIN;
+// The rainbow pool (painted look only) is coloured in layers, like sand in a bottle: how deep a part of her has been decides its colour. floors: where each layer ends (m).
+export const RAINBOW = PAINTED ? Object.assign(blob(14.9, -9.7, 3.7, [[3, 0.2, 2.2], [4, 0.13, 0.7]]), { kind: 'rainbow', grain: true, depth: 3.2, y: -0.1, sag: 0.12, layers: [PINK, ORANGE, YELLOW, BLUE, PURPLE], floors: [0.42, 0.80, 1.17, 1.54] }) : null;
+export const PITS = RAINBOW ? [HONEY, SAND, RAINBOW] : [HONEY, SAND];
 for (const p of PITS) p.level = (x, z) => p.sag ? p.y - p.sag * smooth(0.2, 3.4, p.inside(x, z)) : p.y;
 export const POOL = Object.assign(blob(5.4, -8.7, 3.9, [[2, 0.26, 2], [5, 0.14, 1.7]]), { depth: 2.5, y: -0.14 });
 
 export const MIDDLE = { x: 5.4, z: -2.4 };
-export const PLAY_R = 14.6;                    // she can walk this far from the middle
+export const PLAY_R = PAINTED ? 16.4 : 14.6;   // she can walk this far from the middle
 export const SPAWN = { x: 5.4, z: 7.0, yaw: Math.PI };
 
-export const pitAt = (x, z) => HONEY.inside(x, z) > 0 ? HONEY : SAND.inside(x, z) > 0 ? SAND : null;
+export const pitAt = (x, z) => { for (const p of PITS) if (p.inside(x, z) > 0) return p; return null; };
+// how far inside the nearest sand pool (they share their banks and everything that goes with sand)
+export const sandInside = (x, z) => RAINBOW ? Math.max(SAND.inside(x, z), RAINBOW.inside(x, z)) : SAND.inside(x, z);
 export const poolInside = POOL.inside;
 
 // Rolling country all round, open towards the far end (-z), where the view is. Only the painted look uses it.
@@ -52,13 +62,16 @@ export const HOUSE = PAINTED ? (() => {
     walls: [[-0.42, 0.14, 0.42], [0.30, 0.19, 0.43], [0.24, -0.24, 0.36], [-0.36, -0.14, 0.42], [0.56, 0.25, 0.26]].map(([X, Z, r]) => ({ ...at(X, 0, Z), r: r * s, h: 7 })) };
 })() : null;
 
+// What the cannon can be pointed at, from left to right as she sees it from up there
+export const AIMS = HOUSE ? [...PITS, POOL].sort((a, b) => Math.atan2(b.x - HOUSE.mouth.x, b.z - HOUSE.mouth.z) - Math.atan2(a.x - HOUSE.mouth.x, a.z - HOUSE.mouth.z)) : [];
+
 // Things she can't walk through
 export const TREES = [
-  ...(PAINTED ? [{ x: -8.4, z: -3.2, h: 3.4, s: 1.15 }, { x: 1.6, z: -14.6, h: 2.8, s: 1.0 }] : [{ x: -3.9, z: -7.2, h: 3.4, s: 1.15 }, { x: 0.2, z: -12.6, h: 2.8, s: 1.0 }]), { x: 14.6, z: -9.6, h: 3.2, s: 1.1 },
+  ...(PAINTED ? [{ x: -8.4, z: -3.2, h: 3.4, s: 1.15 }, { x: 1.6, z: -14.6, h: 2.8, s: 1.0 }] : [{ x: -3.9, z: -7.2, h: 3.4, s: 1.15 }, { x: 0.2, z: -12.6, h: 2.8, s: 1.0 }]), PAINTED ? { x: 9.6, z: -14.9, h: 3.2, s: 1.1 } : { x: 14.6, z: -9.6, h: 3.2, s: 1.1 },
   { x: -3.6, z: 7.4, h: 2.9, s: 1.0 }, { x: 15.4, z: 7.0, h: 3.5, s: 1.2 },
 ];
 export const ROCKS = [
-  { x: 9.6, z: -5.6, r: 0.42, h: 0.5 }, { x: 16.6, z: -2.8, r: 0.55, h: 0.7 }, { x: 10.2, z: 6.4, r: 0.45, h: 0.45 }, { x: 9.9, z: -11.2, r: 0.5, h: 0.6 }, { x: 1.4, z: 7.6, r: 0.38, h: 0.4 },
+  { x: 9.6, z: -5.6, r: 0.42, h: 0.5 }, { x: PAINTED ? 17.4 : 16.6, z: -2.8, r: 0.55, h: 0.7 }, { x: 10.2, z: 6.4, r: 0.45, h: 0.45 }, { x: 9.9, z: -11.2, r: 0.5, h: 0.6 }, { x: 1.4, z: 7.6, r: 0.38, h: 0.4 },
 ];
 // blocks of honeycomb by the honey: x, z, size, how high it is stacked
 export const COMBS = [{ x: -5.5, z: -2.2, s: 1.0, n: 2 }, { x: -5.9, z: -1.1, s: 0.9, n: 1 }, { x: -4.7, z: -3.5, s: 0.85, n: 1 }];

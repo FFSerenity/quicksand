@@ -1,9 +1,9 @@
 // What happens in the game, with no drawing and no sound: test/play.mjs plays this same code in Node.
 // step(dt, input) moves everything on; what happened comes back in this.events for the pictures and the sound to follow.
 import { T, BODY_H, BODY_R } from './config.js';
-import { PITS, POOL, HOUSE, MIDDLE, PLAY_R, SPAWN, SOLIDS, pitAt, poolInside, groundHeight } from './world.js';
+import { PITS, POOL, HOUSE, AIMS, MIDDLE, PLAY_R, SPAWN, SOLIDS, pitAt, sandInside, poolInside, groundHeight } from './world.js';
 import { Field } from './field.js';
-import { Coat, Pose } from './body.js';
+import { Coat, Pose, PART, RGB } from './body.js';
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v)), lerp = (a, b, t) => a + (b - a) * t;
 export function seeded(a) { return () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
@@ -11,13 +11,13 @@ export function seeded(a) { return () => { a = (a + 0x6d2b79f5) | 0; let t = Mat
 export class Sim {
   constructor(seed = 7) {
     this.rnd = seeded(seed);
-    this.goo = Object.fromEntries(PITS.map(p => [p.kind, new Field(p.x, p.z, 5.2, 100, p.inside)]));      // the surface of the honey and of the sand
+    this.goo = Object.fromEntries(PITS.map(p => [p.kind, new Field(p.x, p.z, 5.2, 100, p.inside)]));      // the surface of the honey and of the sands
     this.water = new Field(POOL.x, POOL.z, 4.6, 72, poolInside);
-    this.murk = new Field(POOL.x, POOL.z, 4.6, 40, poolInside);
+    this.murk = new Field(POOL.x, POOL.z, 4.6, 40, poolInside); this.dye = [0, 1, 2].map(() => new Field(POOL.x, POOL.z, 4.6, 40, poolInside));      // how cloudy the water is, and with what colour
     this.coat = new Coat(this.rnd); this.pose = new Pose();
     this.events = []; this.time = 0;
     this.p = { x: SPAWN.x, y: 0, z: SPAWN.z, vx: 0, vy: 0, vz: 0, yaw: SPAWN.yaw, grounded: true, goo: 0, kind: null, water: 0, spit: false };   // goo: how deep she is in honey or sand, kind: which
-    this.lag = 0; this.tapT = 9; this.coyote = 0; this.want = 0; this.heldT = 0; this.underT = 0; this.bubbleT = 0; this.stepD = 0; this.air = 0; this.stirred = 0; this.happy = 0; this.drip = 0; this.duck = 0; this.dirty = false; this.murkHoney = 0; this.washing = 0; this.trickle = 0; this.cannon = null; this.hatchT = 0;
+    this.lag = 0; this.tapT = 9; this.coyote = 0; this.want = 0; this.heldT = 0; this.underT = 0; this.bubbleT = 0; this.stepD = 0; this.air = 0; this.stirred = 0; this.happy = 0; this.drip = 0; this.duck = 0; this.dirty = false; this.washing = 0; this.away = 0; this.tracks = 0; this.trackD = 0; this.foot = 1; this.trickle = 0; this.cannon = null; this.hatchT = 0;
     this.gooAt = Object.fromEntries(PITS.map(p => [p.kind, (x, z) => p.level(x, z) + this.goo[p.kind].sample(x, z)]));
     this.waterAt = (x, z) => POOL.y + this.water.sample(x, z);
     this.pose.update(1 / 60, this.body()); this.coat.update(0, this.pose.mats, {}, T, 0);
@@ -85,12 +85,12 @@ export class Sim {
           p.vy = Math.max(p.vy, lift * G.drag); this.tapT = 0; this.want = 0; this.underT = 0;
           this.pose.kick(1.5); this.pose.push = 1;
           this.goo[pit.kind].add(p.x, p.z, 0.95, 0.07); this.churn(pit, 0.8, 0.5);
-          this.emit('heave', { deep, kind: pit.kind });
+          this.emit('heave', { deep, pit, kind: pit.kind });
         }
       } else if (goo > 0) {                                // shallow enough: out she comes
         p.vy = T.jumpSpeed * G.popJump; this.want = 0; this.tapT = 0; p.grounded = false; this.coyote = 0;
         p.y = Math.max(p.y, pit.level(p.x, p.z) - 0.02); this.pose.kick(2.4); this.pose.push = 1; this.happy = 1.2;
-        this.goo[pit.kind].add(p.x, p.z, 0.8, 0.1); this.churn(pit, 0.8, 1); this.emit('pop', { depth: goo, kind: pit.kind });
+        this.goo[pit.kind].add(p.x, p.z, 0.8, 0.1); this.churn(pit, 0.8, 1); this.emit('pop', { depth: goo, pit, kind: pit.kind });
       } else if (water > 0.35 && !(p.grounded && water < 0.6)) {
         if (this.duck <= 0 && water < 1.65) {                // mashing the button can't keep her from going under in between
           p.vy = 5.1; this.want = 0; this.tapT = 0; this.duck = 1.7; this.pose.kick(1.4); this.emit('stroke', {}); this.water.add(p.x, p.z, 0.8, -0.1); }
@@ -103,7 +103,7 @@ export class Sim {
     const floor = groundHeight(p.x, p.z);
     if (p.spit) { p.vy -= T.gravity * dt; if (p.vy < 0 && !pitAt(p.x, p.z) && p.y <= floor + 0.02) p.spit = false; if (p.vy < 0 && p.y < -0.45) p.spit = false; }
     else if (goo > 0 && p.y > floor) {
-      const sink = lerp(G.sinkShallow, G.sinkDeep, clamp(goo / BODY_H, 0, 1)) * Math.min(1, this.tapT / Math.max(0.01, G.tapHold));
+      const sink = lerp(G.sinkShallow, G.sinkDeep, clamp(goo / BODY_H, 0, 1)) * Math.min(1, this.tapT / Math.max(0.01, G.tapHold)) * clamp((2.0 - goo) / 0.12, 0, 1);      // once she is right under she hangs there
       p.vy += (-sink - p.vy) * (1 - Math.exp(-G.drag * dt));
     } else if (water > 0) {
       this.duck = water > T.duckDepth ? 0 : Math.max(0, this.duck - dt);
@@ -129,11 +129,11 @@ export class Sim {
         const k = clamp(v / 7, 0, 1.4), F = this.goo[at.kind];
         F.add(p.x, p.z, 0.8, -0.3 * k); this.churn(at, 1.3, k);
         F.near(p.x, p.z, 1.5, (i, q) => { F.h[i] += 0.11 * k * Math.exp(-(((q - 1.0) / 0.25) ** 2)) * F.mask[i]; });
-        this.pose.kick(-1.6 * k); this.splats = { n: Math.round((at.kind === 'honey' ? 11 : 20) * k), at: 0.12, kind: at.kind, y: at.y };
+        this.pose.kick(-1.6 * k); this.splats = { n: Math.round((at.kind === 'honey' ? 11 : 20) * k), at: 0.12, kind: at.kind, y: at.y, hues: at.layers ? at.layers.slice(0, 3) : at.hue ? [at.hue(p.x, p.z)] : null };
       }
-      this.emit('plunge', { speed: v, kind: at.kind });
+      this.emit('plunge', { speed: v, pit: at, kind: at.kind });
     }
-    if (this.splats && (this.splats.at -= dt) <= 0) { this.coat.speckle(this.splats.n, this.splats.y, 1.5, this.splats.kind); this.splats = null; }
+    if (this.splats && (this.splats.at -= dt) <= 0) { this.coat.speckle(this.splats.n, this.splats.y, 1.5, this.splats.kind, this.splats.hues); this.splats = null; }
     if (nowWater > 0 && wasWater === 0 && p.vy < -1.5) {
       const k = clamp(-p.vy / 7, 0, 1.4); this.water.add(p.x, p.z, 0.9, -0.3 * k); this.coat.douse(POOL.y + 0.3 + 0.9 * k, 0.25 * k); this.emit('splash', { speed: -p.vy });
     }
@@ -147,7 +147,7 @@ export class Sim {
       this.underT += dt; this.bubbleT -= dt;
       if (this.bubbleT <= 0) {
         this.bubbleT = 0.35 + this.rnd() * 0.45; const a = this.rnd() * 6.28, r = this.rnd() * 0.3, bx = p.x + Math.cos(a) * r, bz = p.z + Math.sin(a) * r;
-        this.goo[p.kind].add(bx, bz, 0.34, 0.16); this.emit('bubble', { x: bx, z: bz, y: at.level(bx, bz), kind: p.kind });
+        this.goo[p.kind].add(bx, bz, 0.34, 0.16); this.emit('bubble', { x: bx, z: bz, y: at.level(bx, bz), pit: at, kind: p.kind });
       }
       if (this.underT > T.burpAfter) this.burp();
     } else this.underT = 0;
@@ -155,7 +155,7 @@ export class Sim {
     // the surface round her: it sags as she sinks, bulges as she heaves, and slowly closes up again
     if (p.goo > 0 && !p.spit) {
       const F = this.goo[p.kind], pull = clamp(p.vy * 0.07, -0.24, 0.1) - (under ? 0.02 : 0.06), k = 1 - Math.exp(-8 * dt);
-      if (p.kind === 'sand') this.churn(at, 0.62, dt * (0.6 + 5 * Math.hypot(p.vx, p.vz)));
+      if (at.grain) this.churn(at, 0.62, dt * (0.6 + 5 * Math.hypot(p.vx, p.vz)));
       F.near(p.x, p.z, 1.1, (i, q) => {
         const w = q < 0.55 ? 1 : (1 - ((q - 0.55) / 0.55) ** 2) ** 2, to = q < 0.42 ? pull : pull + (0.05 - pull) * Math.min(1, (q - 0.42) / 0.25);
         F.h[i] += (to - F.h[i]) * w * k * F.mask[i];
@@ -170,12 +170,17 @@ export class Sim {
     }
 
     // steps
-    if (p.grounded && moving > 0.6) { this.stepD += moving * dt; if (this.stepD > 1.05) { this.stepD = 0; this.emit('step', { wet: p.water > 0.02, sandy: PITS[1].inside(p.x, p.z) > -1.1 || poolInside(p.x, p.z) > -0.6, honey: this.coat.sticky > 0.03 }); } }
-    if (p.goo > 0.15 && moving > 0.15) { this.stepD += dt; if (this.stepD > 0.55) { this.stepD = 0; this.emit('wade', { deep: clamp(p.goo / BODY_H, 0, 1), kind: p.kind }); } }
+    if (p.grounded && moving > 0.6) { this.stepD += moving * dt; if (this.stepD > 1.05) { this.stepD = 0; this.emit('step', { wet: p.water > 0.02, sandy: sandInside(p.x, p.z) > -1.1 || poolInside(p.x, p.z) > -0.6, honey: this.coat.sticky > 0.03 }); } }
+    if (p.goo > 0.15 && moving > 0.15) { this.stepD += dt; if (this.stepD > 0.55) { this.stepD = 0; this.emit('wade', { deep: clamp(p.goo / BODY_H, 0, 1), pit: at, kind: p.kind }); } }
+    // coloured footprints: her first steps on dry ground after a dip
+    if (p.goo > 0) this.tracks = 18; else if (p.water > 0.1) this.tracks = 0;
+    if (this.tracks > 0 && p.grounded && !at && (this.trackD += moving * dt) > 0.42) { this.trackD = 0; this.print(); }
+    // away from the pool for a moment: whatever she sticks in next starts from its top layer again
+    if (p.goo > 0) this.away = 0; else if (!at && (this.away += dt) > 0.4 && this.away - dt <= 0.4) this.coat.forget();
 
     this.dress(dt, at, moving, under);
     // onto the hatch in front of the steam house, and in she goes
-    if (HOUSE && p.grounded && !p.spit && !this.hatchT && Math.hypot(p.x - HOUSE.hatch.x, p.z - HOUSE.hatch.z) < HOUSE.hatch.r) { this.cannon = { phase: 'in', t: 0, x: p.x, z: p.z, target: PITS[0] }; p.vx = p.vz = p.vy = 0; p.grounded = false; this.emit('suck', {}); }
+    if (HOUSE && p.grounded && !p.spit && !this.hatchT && Math.hypot(p.x - HOUSE.hatch.x, p.z - HOUSE.hatch.z) < HOUSE.hatch.r) { this.cannon = { phase: 'in', t: 0, x: p.x, z: p.z, target: this.lastAim || PITS[0] }; this.coat.forget(); p.vx = p.vz = p.vy = 0; p.grounded = false; this.emit('suck', {}); }
     return this.events;
   }
 
@@ -183,26 +188,26 @@ export class Sim {
   dress(dt, at, moving, under) {
     const p = this.p;
     if ((this.goo.honey.busy -= dt) > 0) this.goo.honey.ooze(dt, 0.05, 0.36);
-    if ((this.goo.sand.busy -= dt) > 0) this.goo.sand.slump(dt, 0.6, 0.3, 0.11);
+    for (const q of PITS) if (q.grain && (this.goo[q.kind].busy -= dt) > 0) this.goo[q.kind].slump(dt, 0.6, 0.3, 0.11);
     this.water.ripple(dt, 2.6, 0.9);
     this.happy = Math.max(0, this.happy - dt); this.drip = Math.max(0, this.drip - dt);
     this.pose.update(dt, this.body());
     const stir = clamp((moving + Math.abs(p.vy)) / 2.5, 0, 1);
-    const kind = p.kind || (p.spit && p.y < 0 && at ? at.kind : null), took = this.coat.update(dt, this.pose.mats, { kind, gooAt: kind ? this.gooAt[kind] : null, waterAt: p.water > 0 ? this.waterAt : null }, T, stir);
+    const kind = p.kind || (p.spit && p.y < 0 && at ? at.kind : null), took = this.coat.update(dt, this.pose.mats, { pit: kind ? at : null, gooAt: kind ? this.gooAt[kind] : null, waterAt: p.water > 0 ? this.waterAt : null }, T, stir);
     this.washing = took.sand + took.honey;
-    if (this.washing > 0) { this.murk.add(p.x, p.z, 1.0, this.washing * 7); this.murkHoney += (took.honey / this.washing - this.murkHoney) * Math.min(1, dt * 2.5); }
+    if (this.washing > 0) { took.by.forEach((v, h) => this.cloud(v, RGB[h], h)); this.cloud(took.honey, [214, 156, 58], 7); }
     for (const [x, y, z] of this.coat.drops.splice(0)) this.emit('drip', { x, y, z });
     // loose grains fall off a sandy body when it moves; plenty stay on
-    this.trickle += dt * this.coat.sandy * (p.kind || p.water > 0.3 ? 0 : 3 + moving * 9 + Math.abs(p.vy) * 6); if (this.trickle > 1) { this.trickle = 0; const q = Math.floor(this.rnd() * this.coat.n); if (this.coat.sand[q] > 0.4) this.emit('trickle', { x: this.coat.world[q * 3], y: this.coat.world[q * 3 + 1], z: this.coat.world[q * 3 + 2] }); }
-    this.murk.ooze(dt, 0.16, 0.09);
-    for (let i = 0; i < this.murk.h.length; i++) this.murk.h[i] = Math.min(1, this.murk.h[i]);
+    this.trickle += dt * this.coat.sandy * (p.kind || p.water > 0.3 ? 0 : 3 + moving * 9 + Math.abs(p.vy) * 6); if (this.trickle > 1) { this.trickle = 0; const q = Math.floor(this.rnd() * this.coat.n); if (this.coat.sand[q] > 0.4) this.emit('trickle', { hue: this.coat.hue[q], x: this.coat.world[q * 3], y: this.coat.world[q * 3 + 1], z: this.coat.world[q * 3 + 2] }); }
+    this.murk.ooze(dt, 0.16, 0.09); for (const d of this.dye) d.ooze(dt, 0.16, 0.09);
+    for (let i = 0; i < this.murk.h.length; i++) if (this.murk.h[i] > 1) { for (const d of this.dye) d.h[i] /= this.murk.h[i]; this.murk.h[i] = 1; }
     const messy = Math.max(this.coat.sandy, this.coat.sticky); if (messy > 0.12) this.dirty = true;           // a little ring of notes when the last of it is off
     if (this.dirty && messy < 0.004 && p.water < 1.5) { this.dirty = false; this.happy = 2; this.emit('clean', {}); }
     this.mood = under || p.water > BODY_H - 0.1 ? 'shut' : p.spit || p.goo > 0.55 || (this.air > 0.35 && p.vy < -3) ? 'oh' : this.happy > 0 || p.water > 0.4 ? 'happy' : 'calm';
   }
 
   // ---- the cannon: in at the hatch, up the pipe, a look round from the chimney, and off ----
-  // input.look: which way the player is looking; the pool nearest to that direction is the target
+  // input.pick: 1 for the next pool to the right, -1 to the left; input.aim: a pool by name ('water' for the pool of water)
   ride(dt, input) {
     const c = this.cannon, p = this.p, H = HOUSE, M = H.mouth, ease = t => t * t * (3 - 2 * t); c.t += dt; p.goo = p.water = 0; p.kind = null; p.grounded = false; this.tilt = 0;
     const next = phase => { c.phase = phase; c.t = 0; };
@@ -212,7 +217,7 @@ export class Sim {
       const t = Math.min(1, c.t / 1.1); p.x = lerp(H.hatch.x, M.x, ease(t)); p.z = lerp(H.hatch.z, M.z, ease(t)); p.y = lerp(-2.4, M.y - 2.4, ease(t)); if (t === 1) { next('aim'); this.want = 0; this.emit('peek', { y: M.y }); }
     } else if (c.phase === 'aim') {                       // head and shoulders out of the chimney
       const t = Math.min(1, c.t / 0.3); p.x = M.x; p.z = M.z; p.y = M.y - 2.4 + (2.4 - 0.92) * (t + 0.35 * Math.sin(t * Math.PI));
-      if (typeof input.look === 'number') { let best = -9; for (const q of [...PITS, POOL]) { const a = Math.atan2(q.x - M.x, q.z - M.z), v = Math.cos(a - input.look) + (q === c.target ? 0.03 : 0); if (v > best) { best = v; c.pick = q; } } if (c.pick !== c.target) { c.target = c.pick; this.emit('tick', {}); } }
+      { const i = AIMS.indexOf(c.target), to = input.aim ? AIMS.find(q => (q.kind || 'water') === input.aim) : AIMS[clamp(i + (input.pick || 0), 0, AIMS.length - 1)]; if (to && to !== c.target) { c.target = this.lastAim = to; this.emit('tick', {}); } }
       const a = Math.atan2(c.target.x - M.x, c.target.z - M.z) - p.yaw; p.yaw += Math.atan2(Math.sin(a), Math.cos(a)) * (1 - Math.exp(-9 * dt));
       if (c.t > 0.45 && (input.jump || c.t > T.aimFor)) { next('fuse'); this.emit('fuse', { y: M.y }); }
     } else if (c.phase === 'fuse') {                      // ducks down ...
@@ -230,7 +235,17 @@ export class Sim {
   shot(to) { const M = HOUSE.mouth, g = T.shotGravity, y = M.y - 0.3, v = T.shotUp, time = (v + Math.sqrt(v * v + 2 * g * (y + 0.1))) / g; return { x: M.x, y, z: M.z, vx: (to.x - M.x) / time, vy: v, vz: (to.z - M.z) / time, time }; }
 
   // sand that has been dug about in: its ripples are gone for a while
-  churn(pit, r, amount) { if (pit.kind !== 'sand') return; const F = this.goo.sand; F.near(this.p.x, this.p.z, r, (i, q) => { F.v[i] = Math.min(1, F.v[i] + amount * (1 - q / r)); }); }
+  churn(pit, r, amount) { if (!pit.grain) return; const F = this.goo[pit.kind]; F.near(this.p.x, this.p.z, r, (i, q) => { F.v[i] = Math.min(1, F.v[i] + amount * (1 - q / r)); }); }
+
+  // what the water takes off her clouds it; each colour drifts off to its own side of her
+  cloud(v, rgb, n) { if (v <= 0) return; const p = this.p, a = n * 1.05 + this.time * 0.35, x = p.x + Math.cos(a) * 0.5, z = p.z + Math.sin(a) * 0.5; this.murk.add(x, z, 0.95, v * 7.5); for (let c = 0; c < 3; c++) this.dye[c].add(x, z, 0.95, v * 7.5 * rgb[c] / 255); }
+  cloudAt(x, z) { const m = this.murk.sample(x, z); return { much: m, rgb: this.dye.map(d => m > 0.001 ? d.sample(x, z) / m * 255 : 0) }; }
+
+  // one footprint, in whatever is on that foot
+  print() {
+    const c = this.coat, side = this.foot = -this.foot, [s, e] = c.range[side > 0 ? PART.legL : PART.legR]; let k = s; for (let q = s; q < e; q++) if (c.world[q * 3 + 1] < c.world[k * 3 + 1]) k = q; this.tracks--;
+    const what = c.sand[k] > 0.3 ? 'sand' : c.honey[k] > 0.15 ? 'honey' : null; if (what) this.emit('print', { what, hue: c.hue[k], x: this.p.x + Math.cos(this.p.yaw) * 0.12 * side, z: this.p.z - Math.sin(this.p.yaw) * 0.12 * side, yaw: this.p.yaw, left: this.tracks / 18 });
+  }
 
   burp() {
     const p = this.p, pit = pitAt(p.x, p.z); if (!pit) return; let best = null;
@@ -244,6 +259,6 @@ export class Sim {
     if (!best) return;
     const v = 11.5, g = T.gravity, t = (v + Math.sqrt(Math.max(0, v * v + 2 * g * p.y))) / g;   // how long until she is back down at ground level
     p.vy = v; p.vx = best.s * best.d / t; p.vz = best.c * best.d / t; p.yaw = best.a; p.spit = true; p.goo = 0; p.kind = null; p.grounded = false; this.underT = 0;
-    this.goo[pit.kind].add(p.x, p.z, 1.3, 0.3); this.churn(pit, 1.4, 1); this.pose.kick(3); this.happy = 2.5; this.emit('burp', { kind: pit.kind });
+    this.goo[pit.kind].add(p.x, p.z, 1.3, 0.3); this.churn(pit, 1.4, 1); this.pose.kick(3); this.happy = 2.5; this.emit('burp', { pit, kind: pit.kind });
   }
 }

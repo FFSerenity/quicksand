@@ -4,7 +4,7 @@ import { Sim } from './sim.js';
 import { Look } from './look.js';
 import { Painted } from './painted.js';
 import { T, TUNABLE, PAINTED } from './config.js';
-import { SPAWN, TREES, PITS, HOUSE, pitAt, poolInside, groundHeight } from './world.js';
+import { SPAWN, TREES, PITS, HOUSE, AIMS, pitAt, sandInside, poolInside, groundHeight } from './world.js';
 import * as snd from './audio.js';
 
 const $ = id => document.getElementById(id), clamp = (v, a, b) => Math.min(b, Math.max(a, v)), store = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* private window */ } } };
@@ -17,6 +17,7 @@ const sim = new Sim(), look = new (PAINTED ? Painted : Look)($('c'), sim);
 const cam = { yaw: SPAWN.yaw, pitch: PAINTED ? 0.21 : 0.4, dist: 6.4, pos: new Vector3(), at: new Vector3(sim.p.x, 1.1, sim.p.z), near: 6.4, touched: 9 };
 
 // ---- touch: the left side walks, the jump button jumps, anywhere else turns the view, two fingers zoom ----
+const aim = { pick: 0, to: null, drag: 0, rest: 0, down: null }, aiming = () => !!sim.cannon && sim.cannon.phase === 'aim';
 const stick = { id: null, x0: 0, y0: 0, x: 0, y: 0 }, turning = new Map(), keys = new Set(); let press = false, held = false, pinch = 0;
 const R = () => clamp(Math.min(innerWidth, innerHeight) * 0.085, 44, 78);
 const drawStick = () => { const s = $('stick'), k = $('knob'), r = R(); s.style.width = s.style.height = r * 2 + 'px'; if (stick.id === null) { s.classList.remove('on'); s.style.left = s.style.top = ''; k.style.transform = ''; return; } s.classList.add('on'); s.style.left = stick.x0 - r + 'px'; s.style.top = stick.y0 - r + 'px'; k.style.transform = `translate(${stick.x * r}px,${stick.y * r}px)`; };
@@ -25,15 +26,20 @@ area.addEventListener('pointerdown', e => {
   snd.wake(); try { area.setPointerCapture(e.pointerId); } catch (err) { /* already gone */ }
   if (e.pointerType !== 'mouse' && stick.id === null && e.clientX < innerWidth * 0.45 && e.clientY > innerHeight * 0.25) { stick.id = e.pointerId; stick.x0 = clamp(e.clientX, R() + 6, innerWidth); stick.y0 = clamp(e.clientY, 0, innerHeight - R() - 6); stick.x = stick.y = 0; moveStick(e); }
   else { turning.set(e.pointerId, [e.clientX, e.clientY]); pinch = 0; }
+  aim.down = [e.pointerId, e.clientX, e.clientY, performance.now()]; aim.drag = 0;
 });
 function moveStick(e) { const r = R(); let x = (e.clientX - stick.x0) / r, y = (e.clientY - stick.y0) / r; const l = Math.hypot(x, y); if (l > 1) { stick.x0 += (x - x / l) * r * 0.25; stick.y0 += (y - y / l) * r * 0.25; x /= l; y /= l; } stick.x = x; stick.y = y; drawStick(); }
 area.addEventListener('pointermove', e => {
   if (e.pointerId === stick.id) return moveStick(e);
   const was = turning.get(e.pointerId); if (!was) return; const dx = e.clientX - was[0], dy = e.clientY - was[1]; turning.set(e.pointerId, [e.clientX, e.clientY]);
   if (turning.size >= 2) { const [a, b] = [...turning.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (pinch) cam.dist = clamp(cam.dist * pinch / d, 3, 11); pinch = d; return; }
+  if (aiming()) { aim.drag += dx; const s = Math.min(innerWidth, innerHeight) * 0.13; if (Math.abs(aim.drag) > s) { aim.pick = Math.sign(aim.drag); aim.drag = 0; } return; }      // up in the chimney a swipe goes to the next pool
   const k = 3.6 / Math.min(innerWidth, innerHeight); cam.yaw -= dx * k; cam.pitch = clamp(cam.pitch + dy * k * 0.7, 0.08, 1.25); cam.touched = 0;
 });
-const lift = e => { if (e.pointerId === stick.id) { stick.id = null; stick.x = stick.y = 0; drawStick(); } turning.delete(e.pointerId); pinch = 0; };
+// a tap on a pool points the cannon at it
+const ray = new Vector3();
+function tapped(e) { const d = aim.down; aim.down = null; if (!d || d[0] !== e.pointerId || !aiming() || performance.now() - d[3] > 400 || Math.hypot(e.clientX - d[1], e.clientY - d[2]) > 14) return; const r = $('c').getBoundingClientRect(); ray.set((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2, 0.5).unproject(look.camera).sub(look.camera.position); if (ray.y > -0.01) return; const t = -look.camera.position.y / ray.y, x = look.camera.position.x + ray.x * t, z = look.camera.position.z + ray.z * t; for (const q of AIMS) if (q.inside(x, z) > -1) aim.to = q.kind || 'water'; }
+const lift = e => { if (e.type === 'pointerup') tapped(e); if (e.pointerId === stick.id) { stick.id = null; stick.x = stick.y = 0; drawStick(); } turning.delete(e.pointerId); pinch = 0; };
 for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) area.addEventListener(n, lift);
 area.addEventListener('wheel', e => { cam.dist = clamp(cam.dist * Math.exp(e.deltaY * 0.001), 3, 11); }, { passive: true });
 
@@ -63,7 +69,7 @@ const fit = () => { const h = Math.max(innerHeight, ruler.offsetHeight); look.re
 const under = new Vector3(); let strip = '';
 function blend() {
   under.set(0, -1, 0.5).unproject(look.camera).sub(cam.pos); const t = -cam.pos.y / Math.min(-0.01, under.y), x = cam.pos.x + under.x * t, z = cam.pos.z + under.z * t, pit = pitAt(x, z);
-  const c = pit ? { honey: '#cf8a22', sand: '#d9b476' }[pit.kind] : poolInside(x, z) > 0 ? '#7cc4c8' : PITS[1].inside(x, z) > -1.2 || poolInside(x, z) > -0.6 ? '#ddcaa0' : PITS[0].inside(x, z) > -1 ? '#cf9440' : '#74ad47';
+  const c = pit ? { honey: '#cf8a22', sand: pit.side && pit.side(x, z) > 0 ? '#9c7bd2' : '#d9b476', rainbow: '#dba0b4' }[pit.kind] : poolInside(x, z) > 0 ? '#7cc4c8' : sandInside(x, z) > -1.2 || poolInside(x, z) > -0.6 ? '#ddcaa0' : PITS[0].inside(x, z) > -1 ? '#cf9440' : '#74ad47';
   if (c !== strip) { strip = c; document.documentElement.style.backgroundColor = document.body.style.backgroundColor = c; }
 }
 setInterval(blend, 250); for (const ms of [0, 150, 500, 1200]) setTimeout(() => fit(), ms);        // it can also change its mind just after starting addEventListener('resize', fit); addEventListener('orientationchange', () => { for (const ms of [120, 400, 900]) setTimeout(fit, ms); });
@@ -74,7 +80,7 @@ function follow(dt) {
   const p = sim.p, v = Math.hypot(p.vx, p.vz); cam.touched += dt;
   if (cam.touched > 1.4 && v > 0.7) { const side = Math.atan2(p.vx, p.vz) - cam.yaw; cam.yaw += Math.sin(side) * dt * 0.75 * Math.min(1, v / 3); }
   // the cannon: a look over her shoulder from up there, then well back to watch her fly
-  const gun = sim.cannon; if (gun) { if (gun.phase !== cam.gun) { cam.gun = gun.phase; if (gun.phase === 'up') cam.goal = Math.atan2(gun.target.x - HOUSE.mouth.x, gun.target.z - HOUSE.mouth.z); } if (gun.phase === 'aim' && stick.x) { cam.yaw -= stick.x * dt * 1.5; cam.goal = null; } for (const k of keys) if (gun.phase === 'aim' && GO[k][0]) { cam.yaw -= GO[k][0] * dt * 1.5; cam.goal = null; } if (cam.touched < 0.1) cam.goal = null; if (typeof cam.goal === 'number') { const a = cam.goal - cam.yaw; cam.yaw += Math.atan2(Math.sin(a), Math.cos(a)) * (1 - Math.exp(-3 * dt)); cam.pitch += (0.42 - cam.pitch) * (1 - Math.exp(-3 * dt)); } } else if (cam.gun) { cam.gun = cam.goal = null; cam.touched = 0.5; }
+  const gun = sim.cannon; if (gun) { cam.gun = true; if (gun.phase !== 'in') { const tx = gun.target.x - HOUSE.mouth.x, tz = gun.target.z - HOUSE.mouth.z, a = Math.atan2(tx, tz) - cam.yaw, k = 1 - Math.exp(-3.4 * dt); cam.yaw += Math.atan2(Math.sin(a), Math.cos(a)) * k; cam.pitch += (0.16 + 0.55 * Math.atan2(HOUSE.mouth.y, Math.hypot(tx, tz)) - cam.pitch) * k; } } else if (cam.gun) { cam.gun = false; cam.touched = 0.5; }
   const reach = gun ? { in: cam.dist, up: 9, aim: 5.6, fuse: 6.4, fly: 8.5 }[gun.phase] : cam.dist, aside = gun && (gun.phase === 'aim' || gun.phase === 'fuse') ? 1.7 : 0; cam.side = (cam.side || 0) + (aside - (cam.side || 0)) * (1 - Math.exp(-3.5 * dt));      // she stands to the left, so that she doesn't hide what she aims at
   const y = Math.max(p.y + sim.lag + 1.12, 0.42), k = 1 - Math.exp(-10 * dt); want.set(p.x - Math.cos(cam.yaw) * cam.side, y + cam.side * 0.25, p.z + Math.sin(cam.yaw) * cam.side); cam.at.x += (want.x - cam.at.x) * (1 - Math.exp(-14 * dt)); cam.at.z += (want.z - cam.at.z) * (1 - Math.exp(-14 * dt)); cam.at.y += (want.y - cam.at.y) * k;
   const c = Math.cos(cam.pitch), dx = -Math.sin(cam.yaw) * c, dy = Math.sin(cam.pitch), dz = -Math.cos(cam.yaw) * c; let d = 0.8;
@@ -83,8 +89,9 @@ function follow(dt) {
 }
 
 function input() {
+  if (aiming()) { let side = stick.x; for (const k of keys) side += GO[k][0]; aim.rest -= 1 / 60; if (Math.abs(side) < 0.3) aim.rest = 0; else if (Math.abs(side) > 0.5 && aim.rest <= 0) { aim.pick = Math.sign(side); aim.rest = 0.6; } }
   let x = stick.x, y = stick.y; const l = Math.hypot(x, y); if (l < 0.16) x = y = 0; for (const k of keys) { x += GO[k][0]; y += GO[k][1]; }
-  const s = Math.sin(cam.yaw), c = Math.cos(cam.yaw), i = { x: -y * s - x * c, z: -y * c + x * s, jump: press, held, look: cam.yaw }; press = false; return i;
+  const s = Math.sin(cam.yaw), c = Math.cos(cam.yaw), i = { x: -y * s - x * c, z: -y * c + x * s, jump: press, held, pick: aim.pick, aim: aim.to }; press = false; aim.pick = 0; aim.to = null; return i;
 }
 
 // ---- keep it smooth: if this device can't keep up, draw a little less sharply ----
