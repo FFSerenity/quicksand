@@ -13,7 +13,8 @@ const query = new URLSearchParams(location.search);
 const knob = k => { const [a, b] = k.split('.'); return b ? [T[a], b] : [T, a]; }, SLIDERS = TUNABLE.flatMap(([, list]) => list.map(([k]) => k));
 if (query.has('tune')) { try { const saved = JSON.parse(store.get('quicksandTune2') || '{}'); for (const k of SLIDERS) if (typeof saved[k] === 'number') { const [o, n] = knob(k); o[n] = saved[k]; } } catch (e) { /* start from the usual numbers */ } }
 
-const sim = new Sim(), look = new (PAINTED ? Painted : Look)($('c'), sim);
+const sim = new Sim(); if (sim.garden) sim.garden.load(store.get('quicksandGarden'));      // the flowers she planted last time
+const look = new (PAINTED ? Painted : Look)($('c'), sim);
 const cam = { yaw: SPAWN.yaw, pitch: PAINTED ? 0.21 : 0.4, dist: 6.4, pos: new Vector3(), at: new Vector3(sim.p.x, 1.1, sim.p.z), near: 6.4, touched: 9 };
 
 // ---- touch: the left side walks, the jump button jumps, anywhere else turns the view, two fingers zoom ----
@@ -73,7 +74,8 @@ function blend() {
   const c = pit ? { honey: '#cf8a22', sand: pit.side && pit.side(x, z) > 0 ? '#9c7bd2' : '#d9b476', rainbow: '#dba0b4' }[pit.kind] : poolInside(x, z) > 0 ? '#7cc4c8' : sandInside(x, z) > -1.2 || poolInside(x, z) > -0.6 ? '#ddcaa0' : PITS[0].inside(x, z) > -1 ? '#cf9440' : '#74ad47';
   if (c !== strip) { strip = c; document.documentElement.style.backgroundColor = document.body.style.backgroundColor = c; }
 }
-setInterval(blend, 250); for (const ms of [0, 150, 500, 1200]) setTimeout(() => fit(), ms);        // it can also change its mind just after starting addEventListener('resize', fit); addEventListener('orientationchange', () => { for (const ms of [120, 400, 900]) setTimeout(fit, ms); });
+setInterval(blend, 250); for (const ms of [0, 150, 500, 1200]) setTimeout(() => fit(), ms);        // it can also change its mind just after starting
+addEventListener('resize', fit); addEventListener('orientationchange', () => { for (const ms of [120, 400, 900]) setTimeout(fit, ms); });
 
 // ---- the camera follows her, stays out of the hills and the trees, and never goes under the sand ----
 const want = new Vector3(), from = new Vector3();
@@ -132,7 +134,8 @@ function advance(dt) {
   stuckFor = sim.p.goo > 0.5 ? stuckFor + dt : 0; jb.classList.toggle('hint', stuckFor > 2.2 || !!(sim.cannon && sim.cannon.phase === 'aim' && sim.cannon.t > 0.6));
   snd.hum(dt, sim); follow(dt);
 }
-document.addEventListener('visibilitychange', () => { snd.sleep(document.hidden); letGo(); last = performance.now(); pace.skip = 90; });
+const keep = () => { const g = sim.garden; if (g && g.saved !== g.version) store.set('quicksandGarden', g.save()); }; setInterval(keep, 2500); addEventListener('pagehide', keep);
+document.addEventListener('visibilitychange', () => { keep(); snd.sleep(document.hidden); letGo(); last = performance.now(); pace.skip = 90; });
 
 if (query.has('tune')) tunePanel();
 function tunePanel() {

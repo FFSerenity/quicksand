@@ -46,6 +46,9 @@ export const T = {
   caveHelp: 100,       // after this long the stars she hasn't found come to her, one by one (s)
   orbit: 90,           // how long the stars go with her when she is back (s)
 
+  // the flowers
+  flowers: 1500,       // there is room for this many; after that the oldest makes way for the newest
+
   // water
   swimSpeed: 2.7,
   floatDepth: PAINTED ? 1.08 : 1.3,     // she floats with this much of her under water (m)

@@ -2,13 +2,15 @@
 // It keeps the pools, the splashes and the coat from Look and replaces the world around them.
 import * as THREE from 'three';
 import { Look, C, glsl, f2, extend, uTime } from './look.js';
-import { HONEY, SAND, RAINBOW, POOL, HOUSE, HUES, MIDDLE, PLAY_R, TREES, ROCKS, COMBS, SPAWN, sandInside, poolInside, groundHeight } from './world.js';
+import { HONEY, SAND, RAINBOW, POOL, HOUSE, HUES, MIDDLE, PLAY_R, FIELD, edge, wayTo, TREES, ROCKS, COMBS, SPAWN, sandInside, poolInside, groundHeight } from './world.js';
 import { PARTS, PART, FACES, ATLAS, skinAt } from './body.js';
 import { seeded } from './sim.js';
 import { SteamHouse } from './steamhouse.js';
 import { alpineView, bluffs } from './alpine.js';
 import { Cave } from './cave.js';
 import { drawOutfit, OUTFIT } from './outfit.js';
+import { Flowers, PETAL } from './flowers.js';
+import { SUNFLOWER } from './garden.js';
 
 const lerp = (a, b, t) => a + (b - a) * t, clamp = (v, a, b) => Math.min(b, Math.max(a, v)), step = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 const HAZE = '#bfdcea';
@@ -17,9 +19,8 @@ const lattice = (() => { const r = seeded(404), t = Float32Array.from({ length: 
 const noise = (x, y) => { const i = Math.floor(x), j = Math.floor(y), a = step(0, 1, x - i), b = step(0, 1, y - j); return lerp(lerp(lattice(i, j), lattice(i + 1, j), a), lerp(lattice(i, j + 1), lattice(i + 1, j + 1), a), b); };
 const fbm = (x, y, n = 4) => { let s = 0, w = 0.5, t = 0; for (let k = 0; k < n; k++) { s += noise(x, y) * w; t += w; w *= 0.5; x = x * 2.03 + 11.3; y = y * 2.03 + 4.7; } return s / t; };
 
-// The trodden path from where she starts, between the pools, to the water. 1 in the middle of it.
-const WAY = [[5.6, 19], [5.0, 12.5], [5.4, 7], [5.75, 2.5], [5.5, -1.5], [5.3, -5]];
-const path = (x, z) => { let m = 9; for (let i = 1; i < WAY.length; i++) { const [ax, az] = WAY[i - 1], [bx, bz] = WAY[i], dx = bx - ax, dz = bz - az, t = clamp(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz), 0, 1); m = Math.min(m, Math.hypot(x - ax - dx * t, z - az - dz * t)); } return step(0.95, 0.35, m + (noise(x * 1.3, z * 1.3) - 0.5) * 0.55); };
+// The trodden paths. 1 in the middle of one.
+const path = (x, z) => { const m = wayTo(x, z); return m > 1.4 ? 0 : step(0.95, 0.35, m + (noise(x * 1.3, z * 1.3) - 0.5) * 0.55); };
 const banks = (x, z) => Math.max(HONEY.inside(x, z) + 1.1, sandInside(x, z) + 1.35, poolInside(x, z) + 0.75, 1.25 - Math.hypot(x - HOUSE.hatch.x, z - HOUSE.hatch.z), ...HOUSE.walls.map(w => w.r + 0.12 - Math.hypot(x - w.x, z - w.z)));      // > 0: on somebody's bank or under the house, nothing grows
 const lavender = (x, z) => step(0.56, 0.66, fbm(x * 0.13 + 3, z * 0.13 + 8, 3)) * step(-1.1, -2.2, Math.max(HONEY.inside(x, z), sandInside(x, z), poolInside(x, z))) * (1 - path(x, z));
 
@@ -37,10 +38,17 @@ export class Painted extends Look {
   get lawn() { return `vec4 nA = texture2D(uNoise, vW.xz * .11), nB = texture2D(uNoise, vW.xz * .9), nC = texture2D(uNoise, vW.xz * .43 + .3);
         vec3 grass = mix(${glsl('#4c8a34')}, ${glsl('#7fb044')}, smoothstep(.3, .7, nA.r)); grass = mix(grass, ${glsl('#a5b84e')}, smoothstep(.55, .75, nA.a) * .5); grass *= .82 + .36 * nB.g;
         float way = smoothstep(.25, .75, vWay + (nB.r - .5) * .5); grass = mix(grass, mix(${glsl('#b98d5c')}, ${glsl('#dcb987')}, nB.g) * (.85 + .3 * nC.r), way);`; }
-  height(x, z) { return Math.hypot(x - MIDDLE.x, z - MIDDLE.z) > PLAY_R + 0.4 ? groundHeight(x, z) : 0; }
+  height(x, z) { return edge(x, z) > 0.4 ? groundHeight(x, z) : 0; }
 
-  constructor(canvas, sim) { super(canvas, sim); this.steam = new SteamHouse(this); this.cave = new Cave(this); }
-  happened(e) { if (e.type === 'arrive') this.cave.happened(e); super.happened(e); if (e.type !== 'arrive') this.cave.happened(e); this.steam.happened(e); }
+  constructor(canvas, sim) { super(canvas, sim); this.steam = new SteamHouse(this); this.cave = new Cave(this); this.flowers = new Flowers(this.scene, sim.garden, WIND, this.uWho); }
+  // a seed flies from her to where its flower will come up; the flower comes up; or drinks
+  planted(e) {
+    const col = PETAL[e.kind];
+    if (e.type === 'seed') { const t = e.fly, vx = (e.to.x - e.x) / t, vz = (e.to.z - e.z) / t, up = g => (0.02 - e.y + g * t * t / 2) / t; if (e.kind === SUNFLOWER) this.blob(e.x, e.y, e.z, vx, up(9), vz, 0.03); else for (let i = 0; i < 4; i++) this.bit(0, e.x, e.y, e.z, vx + (i ? Math.random() - 0.5 : 0) * 0.5, up(9.5), vz + (i ? Math.random() - 0.5 : 0) * 0.5, i ? 0.03 : 0.055, t + 0.15, col); }
+    if (e.type === 'sprout') for (let i = 0; i < 5; i++) { const a = i * 1.257 + e.x * 9; this.bit(3, e.x + Math.cos(a) * 0.06, 0.12, e.z + Math.sin(a) * 0.06, Math.cos(a) * 0.55, 0.9 + (i % 2) * 0.4, Math.sin(a) * 0.55, 0.05, 0.8, col); }
+    if (e.type === 'drink') for (const [x, z] of e.list) for (let i = 0; i < 3; i++) this.bit(3, x + (Math.random() - 0.5) * 0.2, 0.3 + Math.random() * 0.2, z + (Math.random() - 0.5) * 0.2, 0, 0.35, 0, 0.05, 1.1, (this.dew ||= ['#e9fbff', '#ffffff', '#c4f0ff'].map(C))[i]);
+  }
+  happened(e) { if (e.type === 'seed' || e.type === 'sprout' || e.type === 'drink') return this.planted(e); if (e.type === 'arrive') this.cave.happened(e); super.happened(e); if (e.type !== 'arrive') this.cave.happened(e); this.steam.happened(e); }
 
   // ---- the sky ----
   sky() {
@@ -64,22 +72,24 @@ export class Painted extends Look {
     const pm = new THREE.PMREMGenerator(this.renderer); this.scene.environment = pm.fromScene(s, 0.02).texture; this.scene.environmentIntensity = 0.62; pm.dispose();
     this.clouds = new THREE.Object3D(); this.scene.fog = new THREE.Fog(new THREE.Color(HAZE), 28, 185); this.camera.far = 320; this.uWho = { value: new THREE.Vector3() };
   }
-  lights() { super.lights(); this.sun.color.set('#ffe6bd'); this.sun.intensity = 3.3; for (const o of this.scene.children) if (o.isHemisphereLight) { o.color.set('#c5dcff'); o.groundColor.set('#a9b574'); o.intensity = 0.75; } }
+  lights() { super.lights(); this.sun.color.set('#ffe6bd'); this.sun.intensity = 3.3; for (const o of this.scene.children) if (o.isHemisphereLight) { o.color.set('#c5dcff'); o.groundColor.set('#a9b574'); o.intensity = 0.75; }
+    const s = this.sun.shadow, c = s.camera; c.right = 26.2; c.top = 21.5; s.mapSize.set(2432, 2176); }      // the shadows reach over the flower field too, as sharp as before
 
   // ---- the land ----
   ground() {
     this.fineness = 212; super.ground(); const g = this.groundMesh.geometry, p = g.attributes.position, way = new Float32Array(p.count); for (let i = 0; i < p.count; i++) way[i] = path(p.getX(i), p.getZ(i)); g.setAttribute('aWay', new THREE.BufferAttribute(way, 1));
-    const m = g.index.array, keep = []; for (let i = 0; i < m.length; i += 3) if (Math.hypot(p.getX(m[i]) - MIDDLE.x, p.getZ(m[i]) - MIDDLE.z) < PLAY_R + 2.6) keep.push(m[i], m[i + 1], m[i + 2]); g.setIndex(keep);
+    const m = g.index.array, keep = []; for (let i = 0; i < m.length; i += 3) if (edge(p.getX(m[i]), p.getZ(m[i])) < 2.6) keep.push(m[i], m[i + 1], m[i + 2]); g.setIndex(keep);
   }
   get groundMore() { return ['attribute float aWay; varying float vWay;', 'vWay = aWay;', 'varying float vWay;']; }
 
   hills() {
-    const A = 150, R = 46, pos = [], idx = []; for (let j = 0; j <= R; j++) for (let i = 0; i <= A; i++) { const d = PLAY_R + 2 + (j / R) ** 1.7 * 92, a = i / A * Math.PI * 2, x = MIDDLE.x + Math.sin(a) * d, z = MIDDLE.z + Math.cos(a) * d; pos.push(x, groundHeight(x, z) - (j < 2 ? 0.03 : 0), z); }
+    const A = 240, R = 46, pos = [], idx = [], rim = Array.from({ length: A + 1 }, (_, i) => { const a = i / A * Math.PI * 2; let d = 45; while (edge(MIDDLE.x + Math.sin(a) * d, MIDDLE.z + Math.cos(a) * d) > 0) d -= 0.05; return d + 2; });      // rim: where the land she walks on ends, in every direction
+    for (let j = 0; j <= R; j++) for (let i = 0; i <= A; i++) { const d = rim[i] + (j / R) ** 1.7 * 92, a = i / A * Math.PI * 2, x = MIDDLE.x + Math.sin(a) * d, z = MIDDLE.z + Math.cos(a) * d; pos.push(x, groundHeight(x, z) - 0.04 * step(3.4, 2.6, edge(x, z)), z); }
     for (let j = 0; j < R; j++) for (let i = 0; i < A; i++) { const a = j * (A + 1) + i, b = a + A + 1; idx.push(a, b, a + 1, b, b + 1, a + 1); }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
     const mat = extend(new THREE.MeshLambertMaterial(), { key: 'country', vPars: 'varying vec3 vW;', vMain: 'vW = position;', fPars: 'varying vec3 vW;', color: `
         vec4 a = texture2D(uNoise, vW.xz * .021), b = texture2D(uNoise, vW.xz * .13), c = texture2D(uNoise, vW.xz * .9); vec3 g = mix(${glsl('#5c9a3c')}, ${glsl('#93bd52')}, smoothstep(.3, .7, a.r)); g = mix(g, ${glsl('#b9c464')}, smoothstep(.55, .72, b.r) * .55);
-        float far = smoothstep(24., 40., length(vW.xz - vec2(${f2(MIDDLE.x)}, ${f2(MIDDLE.z)})));
+        float far = smoothstep(24., 40., min(length(vW.xz - vec2(${f2(MIDDLE.x)}, ${f2(MIDDLE.z)})), length(vW.xz - vec2(${f2(FIELD.x)}, ${f2(FIELD.z)})) + ${f2(PLAY_R - FIELD.r)}));
         g = mix(g, ${glsl('#8d6fd0')}, smoothstep(.60, .66, a.a + (b.g - .5) * .12) * far * .8); g = mix(g, ${glsl('#e2c45c')}, smoothstep(.62, .67, a.g + (b.r - .5) * .12) * far * .75);      // fields of lavender and of corn
         diffuseColor.rgb = g * (.80 + .3 * c.g + .12 * b.g);` });
     const m = new THREE.Mesh(g, mat); m.receiveShadow = true; this.scene.add(m);
@@ -101,7 +111,7 @@ export class Painted extends Look {
       const rope = new THREE.BufferGeometry(), v = []; for (let q = 0; q < 6; q++) { const t = q / 6 * 6.283; v.push(Math.cos(t) * 0.42, -2.5, Math.sin(t) * 0.42, Math.cos(t) * 0.38, -3.6, Math.sin(t) * 0.38); } rope.setAttribute('position', new THREE.Float32BufferAttribute(v, 3)); o.add(new THREE.LineSegments(rope, new THREE.LineBasicMaterial({ color: '#6d4a30' }))); o.position.set(x, y, z); o.scale.setScalar(k); o.userData = { y, x, n }; this.scene.add(o); return o; });
     // woods: round clumps, darker below
     const wood = [], blobs = (x, z, k, col) => { const y = groundHeight(x, z); wood.push([x, y + k * 0.62, z, k, k * 0.95, k, col, r() * 6], [x + k * 0.62, y + k * 0.42, z + k * 0.25, k * 0.68, k * 0.62, k * 0.68, col, r() * 6], [x - k * 0.5, y + k * 0.4, z - k * 0.35, k * 0.7, k * 0.66, k * 0.7, col, r() * 6]); };
-    for (let i = 0; i < 1500 && wood.length < 780; i++) { const a = r() * 6.283, d = 30 + r() * 68, x = MIDDLE.x + Math.sin(a) * d, z = MIDDLE.z + Math.cos(a) * d; if (Math.hypot((x + 3) / 47, (z + 64) / 25) < 1 || (x > -56 && x < 14 && z < -84) || noise(x * 0.07, z * 0.07) < 0.44) continue; blobs(x, z, 1.7 + r() * 1.8, ['#5a9446', '#6ea64c', '#4b8550', '#86b356', '#e8a3b6', '#e9c78a'][Math.min(5, r() * 6.6 | 0) % (r() < 0.8 ? 4 : 6)]); }
+    for (let i = 0; i < 1500 && wood.length < 780; i++) { const a = r() * 6.283, d = 30 + r() * 68, x = MIDDLE.x + Math.sin(a) * d, z = MIDDLE.z + Math.cos(a) * d; if (edge(x, z) < 12 || Math.hypot((x + 3) / 47, (z + 64) / 25) < 1 || (x > -56 && x < 14 && z < -84) || noise(x * 0.07, z * 0.07) < 0.44) continue; blobs(x, z, 1.7 + r() * 1.8, ['#5a9446', '#6ea64c', '#4b8550', '#86b356', '#e8a3b6', '#e9c78a'][Math.min(5, r() * 6.6 | 0) % (r() < 0.8 ? 4 : 6)]); }
     wood.push(...bluffs(this.scene, fall));
     const lump = detail => { const ico = new THREE.IcosahedronGeometry(1, detail), ip = ico.attributes.position; for (let i = 0; i < ip.count; i++) { const x = ip.getX(i), y = ip.getY(i), z = ip.getZ(i), k = 1 + (fbm(x * 2.4 + 5 + z, y * 2.4 + z * 2.4, 3) - 0.5) * 0.5; ip.setXYZ(i, x * k, y * k, z * k); } return ico; }, near = lump(2), far = lump(1);
     const slices = Array.from({ length: 8 }, () => []); for (const w of wood) slices[Math.floor((Math.atan2(w[0] - MIDDLE.x, w[2] - MIDDLE.z) / 6.28319 + 1) * 8) % 8].push(w);
@@ -132,7 +142,7 @@ export class Painted extends Look {
   }
   trees() {
     const r = seeded(17), M = new THREE.Matrix4(), Q = new THREE.Quaternion(), P = new THREE.Vector3(), S = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0), map = this.sprig();
-    const spots = TREES.map((t, i) => [t.x, t.z, t.h * 0.40, ['#7dbb4a', '#ef9fbc', '#67ab50', '#f0b7c9', '#8cc152'][i]]); for (const [x, z, s, c] of [[-13.5, -12, 1.5, '#6fb04a'], [-14, 3, 1.35, '#f3cf94'], [-9.5, 14, 1.5, '#74b54e'], [24, -13, 1.6, '#f0a4be'], [26, 1, 1.5, '#6cae4a'], [21, 14.5, 1.4, '#8fc255'], [2.5, 18.6, 1.4, '#efa6c0'], [13, 20, 1.5, '#6dad4c'], [-17, -5, 1.6, '#64a44c'], [30, -8, 1.7, '#78b651'], [-20, 12, 1.7, '#ee9dbb'], [31, 10, 1.7, '#6aab4b']]) spots.push([x, z, s, c]);
+    const spots = TREES.map((t, i) => [t.x, t.z, t.h * 0.40, ['#7dbb4a', '#ef9fbc', '#67ab50', '#f0b7c9', '#8cc152'][i]]); for (const [x, z, s, c] of [[-13.5, -12, 1.5, '#6fb04a'], [-14, 3, 1.35, '#f3cf94'], [-9.5, 14, 1.5, '#74b54e'], [18.8, -17.6, 1.6, '#f0a4be'], [36.5, 8.5, 1.5, '#6cae4a'], [21, 14.5, 1.4, '#8fc255'], [2.5, 18.6, 1.4, '#efa6c0'], [13, 20, 1.5, '#6dad4c'], [-17, -5, 1.6, '#64a44c'], [39.8, -7, 1.7, '#78b651'], [-20, 12, 1.7, '#ee9dbb'], [31, 10, 1.7, '#6aab4b']]) spots.push([x, z, s, c]);
     const leafMat = extend(new THREE.MeshLambertMaterial({ map, alphaTest: 0.42, side: THREE.DoubleSide, alphaToCoverage: true }), { key: 'leaf', uniforms: { uWho: this.uWho }, vPars: 'attribute float aIn; varying float vAo; varying vec3 vUpN;' + WIND, vMain: 'vAo = aIn; vec3 at = (instanceMatrix * vec4(position, 1.)).xyz; float sw = sin(uTime * 1.7 + at.x * 1.3 + at.y * 2.1) * .5 + sin(uTime * 3.1 + at.z * 2.3) * .3; transformed += mine(instanceMatrix, vec3(sw, sw * .4, sw * .5) * .035);', fPars: 'varying float vAo;',
       bump: 'normal = normalize(vNormal);', color: 'diffuseColor.rgb *= mix(vec3(.42, .50, .55), vec3(1.16, 1.12, .98), vAo);' });
     const coreMat = extend(new THREE.MeshLambertMaterial(), { key: 'core', color: 'diffuseColor.rgb *= vec3(.40, .46, .46);' }), barkMat = extend(new THREE.MeshLambertMaterial({ color: '#8a6244' }), { key: 'bark', vPars: 'varying vec3 vP;', vMain: 'vP = position;', fPars: 'varying vec3 vP;', color: 'diffuseColor.rgb *= .62 + .75 * texture2D(uNoise, vec2(atan(vP.x, vP.z) * .35, vP.y * .12)).g;' });
@@ -171,8 +181,12 @@ export class Painted extends Look {
     const grass = [], laven = [], flower = [], outer = [], lavOut = [];
     const E = PLAY_R + 2.4; for (let z = MIDDLE.z - E; z < MIDDLE.z + E; z += 0.235) for (let x = MIDDLE.x - E; x < MIDDLE.x + E; x += 0.235) { const X = x + (r() - 0.5) * 0.23, Z = z + (r() - 0.5) * 0.23, d = Math.hypot(X - MIDDLE.x, Z - MIDDLE.z); if (d > E || banks(X, Z) > (noise(X * 2, Z * 2) - 0.5) * 0.35 || path(X, Z) > 0.25 + r() * 0.5) continue; const l = lavender(X, Z); if (r() < l * 0.85) { if (r() < 0.55) laven.push([X, Z, 0.9 + r() * 0.35, 0.40 + r() * 0.17, C('#ffffff').multiplyScalar(0.85 + r() * 0.3)]); continue; } const h = 0.15 + r() * 0.08 + noise(X * 0.5, Z * 0.5) * 0.09; grass.push([X, Z, 0.95 + r() * 0.35, h, tint(X, Z)]); }
     for (let i = 0; i < 9000 && flower.length < 640; i++) { const a = r() * 6.283, d = Math.sqrt(r()) * E, x = MIDDLE.x + Math.cos(a) * d, z = MIDDLE.z + Math.sin(a) * d; if (banks(x, z) > -0.15 || path(x, z) > 0.2 || noise(x * 0.55 + 50, z * 0.55) < 0.56) continue; const s = 0.26 + r() * 0.12; flower.push([x, z, s, 0.26 + r() * 0.14, C(['#ffffff', '#fff6e0', '#ffe27a', '#ff9db4', '#ff8068', '#bcd0ff'][noise(x * 0.4, z * 0.4 + 70) * 7.5 % 6 | 0])]); }
-    for (let i = 0; i < 9500; i++) { const a = r() * 6.283, d = PLAY_R + 2.2 + (r() ** 1.35) * 24, x = MIDDLE.x + Math.cos(a) * d, z = MIDDLE.z + Math.sin(a) * d, s = 1.5 + (d - 16) * 0.05; if (fbm(x * 0.13 + 3, z * 0.13 + 8, 3) > 0.6) lavOut.push([x, z, s * 1.1, 0.5 + r() * 0.2, C('#ffffff')]); else outer.push([x, z, s * 1.25, 0.30 + r() * 0.16, tint(x, z)]); }
-    lay(tuft, grassM, grass, 6.9, 26); lay(tuftFar, grassM, outer, 21, 60); lay(lav, lavM, laven, 12, 26); lay(lavFar, lavM, lavOut, 21, 60); lay(daisy, daisyM, flower, 17, 30); this.lush = 1;
+    for (let i = 0; i < 9500; i++) { const a = r() * 6.283, d = PLAY_R + 2.2 + (r() ** 1.35) * 24, x = MIDDLE.x + Math.cos(a) * d, z = MIDDLE.z + Math.sin(a) * d, s = 1.5 + (d - 16) * 0.05; if (edge(x, z) < 2.2) continue; if (fbm(x * 0.13 + 3, z * 0.13 + 8, 3) > 0.6) lavOut.push([x, z, s * 1.1, 0.5 + r() * 0.2, C('#ffffff')]); else outer.push([x, z, s * 1.25, 0.30 + r() * 0.16, tint(x, z)]); }
+    lay(tuft, grassM, grass, 6.9, 26); lay(tuftFar, grassM, outer, 21, 60); lay(lav, lavM, laven, 12, 26); lay(lavFar, lavM, lavOut, 21, 60); lay(daisy, daisyM, flower, 17, 30);
+    // the flower field: short grass and nothing else, so that hers show
+    const q = seeded(77), lawn = [], wild = []; for (let z = FIELD.z - FIELD.r - 3; z < FIELD.z + FIELD.r + 3; z += 0.235) for (let x = MIDDLE.x; x < FIELD.x + FIELD.r + 3; x += 0.235) { const X = x + (q() - 0.5) * 0.23, Z = z + (q() - 0.5) * 0.23, e = edge(X, Z), big = 0.95 + q() * 0.35, h = q(); if (e > 2.4 || Math.hypot(X - MIDDLE.x, Z - MIDDLE.z) <= E || path(X, Z) > 0.4) continue; lawn.push([X, Z, big, 0.12 + h * 0.07 + 0.12 * step(-0.6, 1.4, e), tint(X, Z)]); }
+    for (let i = 0; i < 2600; i++) { const a = q() * 6.283, d = FIELD.r + 2.2 + q() ** 1.35 * 20, x = FIELD.x + Math.cos(a) * d, z = FIELD.z + Math.sin(a) * d, s = 1.5 + d * 0.04; if (edge(x, z) > 2.2) wild.push([x, z, s * 1.25, 0.30 + q() * 0.16, tint(x, z)]); }
+    lay(tuft, grassM, lawn, 6.9, 26); lay(tuftFar, grassM, wild, 21, 60); this.lush = 1;
   }
 
   stones() {
@@ -294,7 +308,7 @@ export class Painted extends Look {
     if (this.cave.on) { this.camera.position.copy(cam.pos); this.camera.lookAt(cam.at); this.camera.updateMatrixWorld(); for (const m of this.parts) m.visible = true; this.cave.draw(dt); return super.draw(dt, cam); }
     this.cave.setCrown(this.sim.time);
     const p = this.sim.p, t = this.sim.time; this.uWho.value.set(p.x, p.y, p.z);
-    for (const q of this.patches) { const d = Math.hypot(q.at.x - cam.pos.x, q.at.z - cam.pos.z); q.m.count = Math.ceil(q.all * this.lush * clamp(1.25 - d / q.far, 0.3, 1)); }
+    this.flowers.draw(); for (const q of this.patches) { const d = Math.hypot(q.at.x - cam.pos.x, q.at.z - cam.pos.z); q.m.count = Math.ceil(q.all * this.lush * clamp(1.25 - d / q.far, 0.3, 1)); }
     for (const b of this.balloons) { const { y, x, n } = b.userData; b.position.y = y + Math.sin(t * 0.25 + n * 2) * 0.7; b.position.x = x + Math.sin(t * 0.03 + n) * 5; b.rotation.y = t * 0.03 + n; }
     const hidden = this.sim.cannon && this.sim.cannon.phase === 'up'; for (const m of this.parts) m.visible = !hidden;
     if (this.sim.cannon && /aim|fuse/.test(this.sim.cannon.phase)) for (const n of ['leg', 'shin', 'foot']) for (const k of 'LR') this.parts[PART[n + k]].visible = false;      // they are inside the chimney, which is narrower than she is
