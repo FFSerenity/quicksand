@@ -5,7 +5,7 @@ import { availableParallelism } from 'os';
 import { Sim, seeded } from '../src/sim.js';
 import { BODY_H } from '../src/config.js';
 import { HONEY, SAND, PITS, POOL, MIDDLE, PLAY_R, SPAWN, pitAt, poolInside, groundHeight } from '../src/world.js';
-import { PART } from '../src/body.js';
+import { PART, SHOULDER } from '../src/body.js';
 
 let bad = 0; const ok = (c, m) => { console.log((c ? '  ok   ' : '  FAIL ') + m); if (!c) bad++; };
 const f = (v, n = 2) => v.toFixed(n);
@@ -49,14 +49,14 @@ console.log(`2. Walking into the ${K} and standing still`);
 
 JOBS['3.' + K] = () => {
 console.log(`3. The ${K} line on her body`);
-  const b = new Bot(); b.run(9, { go: [pit.x, pit.z], until: s => pit.inside(s.p.x, s.p.z) > 1.4 }); b.run(30, { until: s => s.p.goo > 0.8 });
+  const b = new Bot(); b.run(9, { go: [pit.x, pit.z], until: s => pit.inside(s.p.x, s.p.z) > 1.4 }); b.run(30, { until: s => s.p.goo > SHOULDER - 0.28 });
   const c = b.s.coat, w = c.world, surf = k => b.s.gooAt[K](w[k * 3], w[k * 3 + 2]);
   ok(cov(c, k => w[k * 3 + 1] < surf(k) - 0.06) > 0.99, `everything below the surface is ${both}`);
   ok(cov(c, k => w[k * 3 + 1] > surf(k) + 0.14) < 0.01, 'everything above it is clean');
   ok(c.coverage(null, K === 'honey' ? 'sand' : 'honey') === 0, 'and there is nothing of the other pool on her');
   const legs = k => c.part[k] === PART.legL || c.part[k] === PART.legR, arms = k => c.part[k] === PART.armL || c.part[k] === PART.armR;
   ok(cov(c, legs) > 0.95 && cov(c, k => c.part[k] === PART.head) === 0, `legs ${f(cov(c, legs) * 100, 0)}%, head 0%`);
-  b.run(1.6); ok(cov(c, arms) < 0.05, `in to ${f(b.s.p.goo)} m her arms are up out of the way (${f(cov(c, arms) * 100, 0)}% ${both})`);
+  b.run(9, { until: s => s.p.goo > SHOULDER - 0.2 }); ok(cov(c, arms) < 0.06, `in to ${f(b.s.p.goo)} m her arms are up out of the way (${f(cov(c, arms) * 100, 0)}% ${both})`);
 };
 
 JOBS['4.' + K] = () => {
@@ -95,8 +95,8 @@ console.log(`7. ${pit.kind} stays on until it is washed off`);
   const c0 = c.coverage(null, K); b.run(30); ok(Math.abs(c.coverage(null, K) - c0) < 0.02, `30 s on the grass: still on ${f(c.coverage(null, K) * 100, 0)}% of her`);
   if (K === 'sand') { let wet = 0; for (const w of c.wet) wet += w; ok(wet / c.n < 0.01, 'and the sand has dried'); ok(b.count('drip') === 0, 'sand does not drip'); }
   else { ok(b.count('drip') > 15, `honey drips off her: ${b.count('drip')} drops`); const n = b.count('drip'); b.run(20); ok(b.count('drip') - n < 6, `and stops when only a film is left (${b.count('drip') - n} more in the next 20 s)`); let m = 0; c.honey.forEach(v => m = Math.max(m, v)); ok(m < 1.5, `never thicker than ${f(m)}`); }
-  Object.assign(b.s.p, { x: POOL.x, z: POOL.z + 3.2, y: 0.3, vx: 0, vz: 0 }); b.run(12, { go: [POOL.x, POOL.z], until: s => s.p.water > 1 }); ok(b.s.p.water > 1, 'she wades into the pool');
-  let peak = 0; const look = s => { peak = Math.max(peak, Math.max(...s.murk.h)); }, head = k => [PART.head, PART.hair, PART.hairBack, PART.tail].includes(c.part[k]);
+  Object.assign(b.s.p, { x: POOL.x, z: POOL.z + 3.2, y: 0.3, vx: 0, vz: 0 }); b.run(12, { go: [POOL.x, POOL.z], until: s => s.p.water > 0.9 }); ok(b.s.p.water > 0.9, 'she wades into the pool');
+  let peak = 0; const look = s => { peak = Math.max(peak, Math.max(...s.murk.h)); }, head = k => [PART.head, PART.hair, PART.hairBack, PART.tail, PART.tailR].includes(c.part[k]);
   const body = b.run(20, { go: [POOL.x, POOL.z], until: s => { look(s); return c.coverage(k => !head(k)) < 0.05; } });
   ok(body !== null && body < 10, `standing there, her body is clean in ${f(body ?? -1, 1)} s`); ok(c.coverage(k => c.part[k] === PART.hair) > 0.8, 'her hair is not: it never went under');
   const n0 = b.count('stroke'), hair = b.run(30, { tap: 0.9, until: s => { look(s); return b.count('clean') > 0; } });
@@ -153,7 +153,7 @@ if (only) {
   const worker = async () => {
     while (next < names.length) {
       const k = names[next++];
-      const lost = await new Promise(done => { const c = spawn(process.execPath, [process.argv[1], k]); out[k] = ''; c.stdout.on('data', d => out[k] += d); c.stderr.on('data', d => out[k] += d); c.on('close', code => done(code ? 1 : 0)); }); failed += lost;
+      const lost = await new Promise(done => { const c = spawn(process.execPath, [...process.execArgv, process.argv[1], k]); out[k] = ''; c.stdout.on('data', d => out[k] += d); c.stderr.on('data', d => out[k] += d); c.on('close', code => done(code ? 1 : 0)); }); failed += lost;
     }
   };
   await Promise.all(Array.from({ length: Math.max(2, Math.min(8, availableParallelism() >> 1)) }, worker));

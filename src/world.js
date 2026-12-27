@@ -1,5 +1,6 @@
 // The shape of the place: where the pools are, how high the ground is, what she bumps into.
 // No drawing here, so the automatic play-test can use it in Node.
+import { PAINTED } from './config.js';
 
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 // A roundish pool. inside(x, z): how far inside the edge a point is -- positive inside, 0 on the edge, negative outside.
@@ -19,6 +20,12 @@ export const SPAWN = { x: 5.4, z: 7.0, yaw: Math.PI };
 export const pitAt = (x, z) => HONEY.inside(x, z) > 0 ? HONEY : SAND.inside(x, z) > 0 ? SAND : null;
 export const poolInside = POOL.inside;
 
+// Rolling country all round, open towards the far end (-z), where the view is. Only the painted look uses it.
+function country(x, z) {
+  const dx = x - MIDDLE.x, dz = z - MIDDLE.z, d = Math.hypot(dx, dz), t = d - PLAY_R - 0.4; if (t <= 0) return 0;
+  const open = smooth(0.35, 0.9, -dz / d), n = 0.5 + 0.5 * Math.sin(x * 0.13 + 1.7 * Math.sin(z * 0.09)) * Math.cos(z * 0.11 - 0.6), m = 0.5 + 0.5 * Math.sin(x * 0.045 + 2) * Math.cos(z * 0.05 + 1);
+  return smooth(0, 9, t) * (0.35 + n * 1.5) * (1 - open * 0.85) + smooth(6, 34, t) * (2 + 6 * m) * (1 - open) - open * smooth(4, 30, t) * 3.4;
+}
 // Blocky hills all round the edge of the play area.
 function hills(x, z) {
   const d = Math.hypot(x - MIDDLE.x, z - MIDDLE.z);
@@ -35,7 +42,7 @@ export function groundHeight(x, z) {
   if (pit) return -pit.depth * smooth(0, 0.55, pit.inside(x, z));
   const w = poolInside(x, z);
   if (w > 0) return -POOL.depth * smooth(0, 3.0, w);
-  return hills(x, z);
+  return PAINTED ? country(x, z) : hills(x, z);
 }
 
 // Things she can't walk through

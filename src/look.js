@@ -5,8 +5,8 @@ import { BODY_H } from './config.js';
 import { PARTS, PART, FACES, ATLAS } from './body.js';
 import { seeded } from './sim.js';
 
-const C = h => new THREE.Color(h), glsl = h => { const c = C(h); return `vec3(${c.r.toFixed(4)},${c.g.toFixed(4)},${c.b.toFixed(4)})`; };   // hex -> the linear colour shaders work in
-const uTime = { value: 0 };
+export const C = h => new THREE.Color(h), glsl = h => { const c = C(h); return `vec3(${c.r.toFixed(4)},${c.g.toFixed(4)},${c.b.toFixed(4)})`; };   // hex -> the linear colour shaders work in
+export const uTime = { value: 0 };
 
 // One small picture of noise that every material uses. R soft blotches, G finer blotches, B single grains, A another soft layer. It tiles.
 const noiseTex = (() => {
@@ -16,13 +16,13 @@ const noiseTex = (() => {
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const k = (y * N + x) * 4; d[k] = mix(a, x, y) * 255; d[k + 1] = mix(b, x, y) * 255; d[k + 2] = r() * 255; d[k + 3] = mix(c, x, y) * 255; }
   const t = new THREE.DataTexture(d, N, N); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true; return t;
 })();
-const uNoise = { value: noiseTex };
+export const uNoise = { value: noiseTex };
 // Single grains of sand: every dot its own random numbers, hard-edged up close, melting together further off.
 const GRAIN = 0.012, grainTex = (() => { const N = 256, d = new Uint8Array(N * N * 4), r = seeded(77); for (let i = 0; i < d.length; i++) d[i] = r() * 256; const t = new THREE.DataTexture(d, N, N); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.NearestFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true; return t; })();
 const uGrain = { value: grainTex }, SUN = new THREE.Vector3(-16, 18, 14.5).normalize();
-const f2 = v => v.toFixed(3), v3 = v => `vec3(${f2(v.x)}, ${f2(v.y)}, ${f2(v.z)})`;
+export const f2 = v => v.toFixed(3), v3 = v => `vec3(${f2(v.x)}, ${f2(v.y)}, ${f2(v.z)})`;
 // grains(p): p in metres. gG is the dot's random numbers; sandy(): the colour of a patch of sand; glint(): the odd grain that flashes in the sun
-const SANDY = `
+export const SANDY = `
 uniform sampler2D uGrain; vec4 gG; vec4 gG2;
 void grains(vec2 p) { gG = texture2D(uGrain, p * ${f2(1 / (256 * GRAIN))}); gG2 = texture2D(uGrain, p.yx * ${f2(1 / (256 * GRAIN * 0.62))} + .37); }
 vec3 sandy(vec3 base) { vec3 c = base * (.85 + .20 * gG.r + .10 * gG2.r); c = mix(c, ${glsl('#96693a')}, smoothstep(.92, .95, gG.g) * .6); c = mix(c, ${glsl('#fff0cf')}, smoothstep(.90, .93, gG.b) * .5); return mix(c, ${glsl('#cf8d4a')}, smoothstep(.93, .95, gG2.g) * .45); }
@@ -48,7 +48,7 @@ vec3 bumpIt(vec3 n, vec3 p, float h) {
 float pane(vec3 r, vec3 at, vec2 size) { vec3 x = normalize(cross(vec3(0., 1., 0.), at)), y = cross(at, x); if (dot(r, at) < 0.) return 0.; vec2 q = abs(vec2(dot(r, x), dot(r, y))) / size; float d = pow(pow(q.x, 4.) + pow(q.y, 4.), .25); return smoothstep(1., .72, d); }
 float gloss(vec3 n, vec3 v) { vec3 r = reflect(-v, n); return pane(r, normalize(vec3(-.30, .60, -.74)), vec2(.34, .13)) + .55 * pane(r, normalize(vec3(.46, .50, -.74)), vec2(.10, .12)) + pane(r, normalize(vec3(-.50, .72, .48)), vec2(.30, .22)); }`;
 // Adds code to one of three's own materials: pieces for the vertex shader, the colour, the roughness and the surface bumps.
-function extend(mat, { uniforms = {}, vPars = '', vMain = '', fPars = '', color = '', rough = '', bump = '', end = '', key }) {
+export function extend(mat, { uniforms = {}, vPars = '', vMain = '', fPars = '', color = '', rough = '', bump = '', end = '', key }) {
   mat.onBeforeCompile = s => {
     Object.assign(s.uniforms, { uNoise, uTime, uGrain, uHoneyH }, uniforms);
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\n' + vPars).replace('#include <begin_vertex>', '#include <begin_vertex>\n' + vMain);
@@ -97,23 +97,28 @@ export class Look {
     this.scene.add(sun, sun.target, new THREE.HemisphereLight(0xcfe8ff, 0x8b9a55, 0.55));
   }
 
+  // the colour of the grass (grass), and the noise that the edges of everything else use (nA, nB, nC)
+  get lawn() { return `vec2 px = floor(vW.xz * 8.) / 8.; vec4 nA = texture2D(uNoise, px * .11), nB = texture2D(uNoise, vW.xz * .9), nC = texture2D(uNoise, px * .43 + .3);
+        vec3 grass = mix(${glsl('#5f9c3c')}, ${glsl('#86bf4e')}, smoothstep(.3, .7, nA.r)); grass *= .86 + .3 * nC.g; grass = mix(grass, ${glsl('#a9c65a')}, step(.72, nC.b) * .25);`; }
+  height(x, z) { return 0; }                    // the ground outside the pools
+  get groundMore() { return ['', '', '']; }      // extra pieces for the ground's shader: vertex names, vertex code, fragment names
+
   ground() {
-    const N = 236, half = 17.4, d = half * 2 / N, pos = [], honey = [], sand = [], pool = [], idx = [];
+    const N = this.fineness || 236, half = 17.4, d = half * 2 / N, pos = [], honey = [], sand = [], pool = [], idx = [];
     for (let j = 0; j <= N; j++) for (let i = 0; i <= N; i++) {
       let x = MIDDLE.x - half + i * d, z = MIDDLE.z - half + j * d;
       // dots that lie almost on the edge of a pit are moved exactly onto it, so the bank is a curve and not a zigzag
       for (const p of PITS) { const q = p.inside(x, z) - 0.06; if (Math.abs(q) < d * 0.52) { const l = Math.hypot(x - p.x, z - p.z), k = (l + q) / l; x = p.x + (x - p.x) * k; z = p.z + (z - p.z) * k; } }
-      const a = HONEY.inside(x, z), b = SAND.inside(x, z), c = poolInside(x, z); pos.push(x, a > 0 || b > 0 || c > 0 ? groundHeight(x, z) : 0, z); honey.push(a); sand.push(b); pool.push(c);
+      const a = HONEY.inside(x, z), b = SAND.inside(x, z), c = poolInside(x, z); pos.push(x, a > 0 || b > 0 || c > 0 ? groundHeight(x, z) : this.height(x, z), z); honey.push(a); sand.push(b); pool.push(c);
     }
     for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const a = j * (N + 1) + i, b = a + N + 1; idx.push(a, b, a + 1, b, b + 1, a + 1); }
     const g = new THREE.BufferGeometry(); for (const [n, a, k] of [['position', pos, 3], ['aHoney', honey, 1], ['aSand', sand, 1], ['aPool', pool, 1]]) g.setAttribute(n, new THREE.Float32BufferAttribute(a, k)); g.setIndex(idx); g.computeVertexNormals();
     const mat = this.groundMat = extend(new THREE.MeshStandardMaterial({ roughness: 0.95 }), { key: 'ground',
-      vPars: 'attribute float aHoney; attribute float aSand; attribute float aPool; varying vec3 vIn; varying vec3 vW;', vMain: 'vIn = vec3(aHoney, aSand, aPool); vW = (modelMatrix * vec4(position, 1.)).xyz;',
-      fPars: 'varying vec3 vIn; varying vec3 vW; float gSand; float gWax; float gSyrup; float gHex;' + SANDY + HGLSL + `
+      vPars: 'attribute float aHoney; attribute float aSand; attribute float aPool; varying vec3 vIn; varying vec3 vW;' + this.groundMore[0], vMain: 'vIn = vec3(aHoney, aSand, aPool); vW = (modelMatrix * vec4(position, 1.)).xyz;' + this.groundMore[1],
+      fPars: this.groundMore[2] + 'varying vec3 vIn; varying vec3 vW; float gSand; float gWax; float gSyrup; float gHex;' + SANDY + HGLSL + `
         float hex(vec2 p) { vec2 s = vec2(1., 1.7320508), a = mod(p, s) - s * .5, b = mod(p - s * .5, s) - s * .5, g = abs(dot(a, a) < dot(b, b) ? a : b); return .5 - max(dot(g, s * .5), g.x); }`,
       color: `
-        vec2 px = floor(vW.xz * 8.) / 8.; vec4 nA = texture2D(uNoise, px * .11), nB = texture2D(uNoise, vW.xz * .9), nC = texture2D(uNoise, px * .43 + .3);
-        vec3 grass = mix(${glsl('#5f9c3c')}, ${glsl('#86bf4e')}, smoothstep(.3, .7, nA.r)); grass *= .86 + .3 * nC.g; grass = mix(grass, ${glsl('#a9c65a')}, step(.72, nC.b) * .25);
+        ${this.lawn}
         float edge = (nA.a - .5) * .9 + (nC.b - .5) * .3;
         // dry sand round the quicksand and the water
         gSand = max(smoothstep(-1.55, -1.1, vIn.y + edge * 1.3), smoothstep(-.8, -.5, vIn.z + edge)); grains(vW.xz);
@@ -130,7 +135,7 @@ export class Look {
       rough: 'roughnessFactor = mix(roughnessFactor, .12, gSyrup);',
       bump: 'normal = bumpIt(normal, -vViewPosition, (gG.r * .0035 * gSand + smoothstep(.02, .12, gHex) * -.018 * gWax * (1. - gSyrup)) * smoothstep(16., 4., length(vViewPosition)));',
       end: 'outgoingLight += glint(vW) * gSand * (1. - gWax) * 2.5; outgoingLight = throughHoney(outgoingLight, vW);' });
-    const m = new THREE.Mesh(g, mat); m.receiveShadow = true; this.scene.add(m);
+    const m = this.groundMesh = new THREE.Mesh(g, mat); m.receiveShadow = true; this.scene.add(m);
   }
 
   blockMat(key, hill, comb) {
@@ -245,7 +250,9 @@ export class Look {
   }
 
   // ---- the character ----
-  girl() {
+  get glow() { return ''; }
+  // the picture of her clothes and face
+  skin() {
     const W = ATLAS.w, H = ATLAS.h, px = this.skinPx = new Uint8Array(W * H * 4), rnd = seeded(3);
     const col = { skin: [246, 200, 164], shirt: [38, 166, 160], stripe: [250, 243, 226], pants: [78, 84, 176], shoe: [248, 238, 232], sole: [232, 104, 120], hair: [92, 52, 34], tie: [240, 98, 112] };
     this.dot = (x, y, c, vary = 0, open = 255) => { const k = (y * W + x) * 4, v = 1 + (rnd() - 0.5) * vary; for (let i = 0; i < 3; i++) px[k + i] = Math.min(255, c[i] * v); px[k + 3] = open; };
@@ -256,8 +263,10 @@ export class Look {
       this.dot(t.x + i, t.y + j, c, n);
     }
     this.faceTile = ATLAS.tiles.find(t => t.pi === PART.head && t.fi === 4); this.face('calm');
-    const map = this.skinTex = new THREE.DataTexture(px, W, H); map.colorSpace = THREE.SRGBColorSpace; map.magFilter = map.minFilter = THREE.NearestFilter; map.needsUpdate = true;
-    const coat = this.coatTex = new THREE.DataTexture(this.sim.coat.pixels, W, H); coat.magFilter = coat.minFilter = THREE.LinearFilter; coat.needsUpdate = true;
+    const map = this.skinTex = new THREE.DataTexture(px, W, H); map.colorSpace = THREE.SRGBColorSpace; map.magFilter = map.minFilter = THREE.NearestFilter; map.needsUpdate = true; return map;
+  }
+  girl() {
+    const W = ATLAS.w, H = ATLAS.h, map = this.skin(), coat = this.coatTex = new THREE.DataTexture(this.sim.coat.pixels, W, H); coat.magFilter = coat.minFilter = THREE.LinearFilter; coat.needsUpdate = true;
     const mat = extend(new THREE.MeshStandardMaterial({ map, roughness: 0.72, envMap: this.shine, envMapIntensity: 0.6 }), { key: 'girl', uniforms: { uCoat: { value: coat } },
       vPars: 'uniform sampler2D uCoat; uniform sampler2D uNoise; attribute vec2 aCoat; varying vec2 vCoat; varying vec3 vW;',
       vMain: `vCoat = aCoat; { vec4 s = texture2D(uCoat, aCoat); vec2 q = aCoat * vec2(${f2(W * 0.04)}, ${f2(H * 0.04)}); transformed += objectNormal * (smoothstep(.15, .85, s.r) * (.006 + .034 * smoothstep(.25, .8, texture2D(uNoise, q * .9).r)) + s.b * .034); } vW = (modelMatrix * vec4(transformed, 1.)).xyz;`,
@@ -272,7 +281,7 @@ export class Look {
         vec3 tint = c * mix(vec3(1., .80, .42), vec3(.95, .50, .08), thick) + vec3(.05, .02, 0.); c = mix(c, mix(tint, ${glsl('#efa31a')}, .34 + thick * .54), gHon); diffuseColor.rgb = c;`,
       rough: 'roughnessFactor = mix(mix(mix(.72, .2, gWetS), mix(1., .7, smoothstep(.2, .8, gWetS)), gCov), .07 + gCov * .12, gHon);',
       bump: 'normal = bumpIt(normal, -vViewPosition, (gCov * .014 + gCov * gGr * .006 * (1. - gHon * .75) + gH * .020 * gHon) * smoothstep(15., 3., length(vViewPosition)));',
-      end: `outgoingLight += totalSpecular * gHon * 1.4 + vec3(1., .92, .72) * gloss(normal, normalize(vViewPosition)) * gHon * .6 + ${glsl('#ff9a1a')} * gHon * smoothstep(.2, 1.3, gH) * .16; outgoingLight += glint(vW) * gCov * (1. - gHon) * 2.2; outgoingLight = throughHoney(outgoingLight, vW);` });
+      end: `${this.glow}outgoingLight += totalSpecular * gHon * 1.4 + vec3(1., .92, .72) * gloss(normal, normalize(vViewPosition)) * gHon * .6 + ${glsl('#ff9a1a')} * gHon * smoothstep(.2, 1.3, gH) * .16; outgoingLight += glint(vW) * gCov * (1. - gHon) * 2.2; outgoingLight = throughHoney(outgoingLight, vW);` });
     this.parts = PARTS.map((p, pi) => { const m = new THREE.Mesh(this.boxFor(p, pi), mat); m.castShadow = m.receiveShadow = true; m.matrixAutoUpdate = false; m.frustumCulled = false; this.scene.add(m); return m; });
     this.blink = 2;
   }
@@ -357,7 +366,7 @@ export class Look {
   // Three small bees going about their business over the honey
   bees() {
     const P = [[0, 0, 0.09, 0.15, 0.13, 0.09, '#f7c53b'], [0, 0, 0.01, 0.152, 0.132, 0.07, '#4a3222'], [0, 0, -0.06, 0.15, 0.13, 0.07, '#f7c53b'], [0, 0, -0.12, 0.13, 0.11, 0.05, '#4a3222'], [0, 0.01, 0.155, 0.11, 0.1, 0.05, '#4a3222'], [0.1, 0.09, 0, 0.17, 0.012, 0.09, '#f4fbff'], [-0.1, 0.09, 0, 0.17, 0.012, 0.09, '#f4fbff']]; this.beeP = P;
-    const m = this.beeM = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ roughness: 0.8 }), P.length * 3); for (let b = 0; b < 3; b++) P.forEach((p, i) => m.setColorAt(b * P.length + i, C(p[6]))); m.castShadow = true; m.frustumCulled = false; this.scene.add(m);
+    const m = this.beeM = new THREE.InstancedMesh(this.beeShape || new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ roughness: 0.8 }), P.length * 3); for (let b = 0; b < 3; b++) P.forEach((p, i) => m.setColorAt(b * P.length + i, C(p[6]))); m.castShadow = true; m.frustumCulled = false; this.scene.add(m);
   }
   drawBees(t) {
     const m = new THREE.Matrix4(), o = new THREE.Matrix4(), P = this.beeP, at = (b, t) => { const u = t * (0.23 + b * 0.05) + b * 2.1; return [HONEY.x + Math.sin(u) * (3.6 + b * 0.8) + Math.sin(u * 2.7) * 0.5, 2.15 + b * 0.3 + Math.sin(u * 3.1) * 0.22, HONEY.z - 1 + Math.cos(u * 1.3 + b) * (3.0 + b * 0.6)]; };

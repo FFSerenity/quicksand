@@ -2,11 +2,12 @@
 // The coat is a small picture wrapped round the body. Every dot of it knows where it is on her, so each frame it can ask
 // "am I under the sand? the honey? the water?" -- which is why the line on her always matches how deep she really went.
 import { Matrix4, Vector3, Euler, Quaternion } from 'three';
+import { PAINTED } from './config.js';
 
 const TEXEL = 0.04;            // one dot of the coat = 4 cm
 
 // name, parent, pivot in the parent's space, centre of the box from the pivot, size
-export const PARTS = [
+const BLOCKS = [
   { name: 'torso', parent: -1, pivot: [0, 0.72, 0], at: [0, 0.31, 0], size: [0.56, 0.62, 0.32] },
   { name: 'head', parent: 0, pivot: [0, 0.62, 0], at: [0, 0.23, 0], size: [0.5, 0.46, 0.46] },
   { name: 'armL', parent: 0, pivot: [0.385, 0.56, 0], at: [0, -0.25, 0], size: [0.2, 0.62, 0.24] },
@@ -17,6 +18,29 @@ export const PARTS = [
   { name: 'hairBack', parent: 1, pivot: [0, 0, 0], at: [0, 0.23, -0.21], size: [0.55, 0.3, 0.14] },
   { name: 'tail', parent: 1, pivot: [0, 0.38, -0.29], at: [0, -0.17, -0.04], size: [0.17, 0.4, 0.15] },
 ];
+// The painted look has a rounder girl with a big head. Same parts, so she moves and gets dirty in the same way.
+// round: how round the box is (m); shape(p): pulls the rounded box into its final form, p is measured from the middle of the box
+const bump01 = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+const leg = p => { const foot = bump01(-0.13, -0.2, p[1]), k = 1.06 - 0.16 * bump01(0.2, -0.1, p[1]) + 0.24 * foot; p[0] *= k; p[2] = p[2] * k + 0.035 * foot; }, arm = p => { const hand = bump01(-0.08, -0.17, p[1]), k = 0.86 + 0.3 * bump01(0.2, -0.02, p[1]) * (1 - hand) + 0.12 * hand; p[0] *= k; p[2] *= k; };
+const pigtail = side => p => { const t = (0.27 - p[1]) / 0.54, k = 0.32 + 0.80 * bump01(0.08, 0.40, t) - 0.80 * bump01(0.5, 1, t); p[0] = p[0] * k + side * (0.10 * Math.sin(t * 2.2) - 0.05); p[2] *= k; };
+const DOLL = [
+  { name: 'torso', parent: -1, pivot: [0, 0.42, 0], at: [0, 0.29, 0], size: [0.5, 0.6, 0.38], round: 0.15, shape: p => { const t = (p[1] + 0.3) / 0.6, k = 1.08 - 0.40 * bump01(0.05, 1, t) + 0.10 * bump01(0.3, 0, t); p[0] *= k; p[2] *= k; } },      // a tunic, wider at the hem
+  { name: 'head', parent: 0, pivot: [0, 0.55, 0], at: [0, 0.32, 0.01], size: [0.7, 0.64, 0.64], round: 0.29, shape: p => { const k = 1 - 0.10 * bump01(0, -0.32, p[1]); p[0] *= k; p[2] *= k; } },
+  { name: 'armL', parent: 0, pivot: [0.2, 0.47, 0], at: [0.015, -0.19, 0], size: [0.17, 0.46, 0.17], round: 0.084, shape: arm },
+  { name: 'armR', parent: 0, pivot: [-0.2, 0.47, 0], at: [-0.015, -0.19, 0], size: [0.17, 0.46, 0.17], round: 0.084, shape: arm },
+  { name: 'legL', parent: -1, pivot: [0.12, 0.5, 0], at: [0, -0.25, 0], size: [0.19, 0.5, 0.2], round: 0.085, shape: leg },
+  { name: 'legR', parent: -1, pivot: [-0.12, 0.5, 0], at: [0, -0.25, 0], size: [0.19, 0.5, 0.2], round: 0.085, shape: leg },
+  // the hair is a bigger ball over the head, with its front pushed in where the face looks out: that edge is her fringe
+  { name: 'hair', parent: 1, pivot: [0, 0, 0], at: [0, 0.41, -0.035], size: [0.775, 0.70, 0.74], round: 0.31, shape: p => {
+    const [x, y, z] = p, line = 0.02 + 0.05 * Math.cos(x * 13 + 0.9) - 0.022 * Math.cos(x * 33) - bump01(0.19, 0.30, Math.abs(x)) * 0.34, open = bump01(line + 0.015, line - 0.03, y) * bump01(0.04, 0.2, z);
+    p[2] = z + (0.02 - z) * open; p[0] = x * (1 - 0.18 * open); const curl = bump01(-0.12, -0.34, y); p[0] *= 1 - 0.1 * curl; p[2] = p[2] * (1 - 0.06 * curl); } },
+  { name: 'hairBack', parent: 1, pivot: [0, 0, 0], at: [0, 0.2, -0.16], size: [0.58, 0.36, 0.38], round: 0.17, shape: p => { const k = 1 - 0.25 * bump01(0, -0.18, p[1]); p[0] *= k; } },
+  // two pigtails: you see her from behind most of the time, and there they show
+  { name: 'tail', parent: 1, pivot: [0.33, 0.45, -0.10], at: [0.055, -0.2, 0], size: [0.27, 0.54, 0.25], round: 0.115, shape: pigtail(1) },
+  { name: 'tailR', parent: 1, pivot: [-0.33, 0.45, -0.10], at: [-0.055, -0.2, 0], size: [0.27, 0.54, 0.25], round: 0.115, shape: pigtail(-1) },
+];
+export const PARTS = PAINTED ? DOLL : BLOCKS;
+export const SHOULDER = PARTS[0].pivot[1] + PARTS[2].pivot[1];
 export const PART = Object.fromEntries(PARTS.map((p, i) => [p.name, i]));
 
 // The six sides of a box, laid out the way three's BoxGeometry does it: which axis runs along u, v and outwards, and which way.
@@ -25,6 +49,13 @@ export const FACES = [
   { n: 'py', u: 0, v: 2, w: 1, du: 1, dv: 1, out: 1 }, { n: 'ny', u: 0, v: 2, w: 1, du: 1, dv: -1, out: -1 },
   { n: 'pz', u: 0, v: 1, w: 2, du: 1, dv: -1, out: 1 }, { n: 'nz', u: 0, v: 1, w: 2, du: -1, dv: -1, out: -1 },
 ];
+
+// A point on the doll: part p, side f, a and b from 0 to 1 across that side.
+export function skinAt(p, f, a, b) {
+  const q = [0, 0, 0]; q[f.u] = (a - 0.5) * p.size[f.u] * f.du; q[f.v] = (b - 0.5) * p.size[f.v] * f.dv; q[f.w] = 0.5 * p.size[f.w] * f.out;
+  const r = p.round, c = q.map((v, k) => { const h = p.size[k] / 2 - r; return Math.max(-h, Math.min(h, v)); }), l = Math.hypot(q[0] - c[0], q[1] - c[1], q[2] - c[2]);
+  for (let k = 0; k < 3; k++) q[k] = c[k] + (q[k] - c[k]) * r / l; p.shape(q); return q;
+}
 
 // Lay every side of every part out on one small picture.
 export const ATLAS = (() => {
@@ -54,10 +85,9 @@ export class Coat {
       const p = PARTS[t.pi], f = FACES[t.fi];
       this.range[t.pi][0] = Math.min(this.range[t.pi][0], k);
       for (let j = 0; j < t.nv; j++) for (let i = 0; i < t.nu; i++, k++) {
-        const q = [0, 0, 0];
-        q[f.u] = (i / (t.nu - 1) - 0.5) * p.size[f.u] * f.du;
-        q[f.v] = (j / (t.nv - 1) - 0.5) * p.size[f.v] * f.dv;
-        q[f.w] = 0.5 * p.size[f.w] * f.out;
+        let q = [0, 0, 0];
+        if (PAINTED) q = skinAt(p, f, i / (t.nu - 1), j / (t.nv - 1));
+        else { q[f.u] = (i / (t.nu - 1) - 0.5) * p.size[f.u] * f.du; q[f.v] = (j / (t.nv - 1) - 0.5) * p.size[f.v] * f.dv; q[f.w] = 0.5 * p.size[f.w] * f.out; }
         this.part[k] = t.pi; this.slot[k] = ((t.y + j) * ATLAS.w + t.x + i) * 4;
         this.pos[k * 3] = q[0]; this.pos[k * 3 + 1] = q[1]; this.pos[k * 3 + 2] = q[2];
         this.vary[k] = rnd();
@@ -163,7 +193,7 @@ export class Pose {
     this.t += dt;
     const ease = (v, to, r) => v + (to - v) * (1 - Math.exp(-r * dt)), clamp = (v, a, c) => Math.min(c, Math.max(a, v));
     const stuck = b.goo > 0.1, inWater = b.water > 0.5, t = this.t;
-    this.up = ease(this.up, b.spit ? 1 : stuck ? clamp((b.goo - 0.45) / 0.35, 0, 1) : 0, 7);
+    this.up = ease(this.up, b.spit ? 1 : stuck ? clamp((b.goo - (PAINTED ? 0.2 : 0.45)) / (PAINTED ? 0.25 : 0.35), 0, 1) : 0, 7);
     this.swim = ease(this.swim, inWater ? 1 : 0, 8);
     this.air = ease(this.air, !b.grounded && !stuck && !inWater ? 1 : 0, 12);
     this.deep = ease(this.deep, clamp((b.goo - 1.0) / 0.4, 0, 1), 6);
@@ -186,13 +216,14 @@ export class Pose {
     const land = 1 - Math.max(this.up, this.swim), wave = Math.sin(t * 6.5) * 0.22 * this.up, heave = this.push * 0.55;
     for (const side of [1, -1]) {
       const sw = side * s, rx = land * (sw * 0.85 * this.stride + breathe) - this.up * (2.85 + heave * 0.5 - wave * side) - this.swim * (0.75 + c * side * 0.5);
-      const rz = side * (0.05 + land * this.air * 1.25 + this.up * (0.42 + 0.3 * this.push) + this.swim * (0.75 + 0.25 * s));
+      const rz = side * ((PAINTED ? 0.2 : 0.05) + land * this.air * 1.25 + this.up * (PAINTED ? 0.66 + 0.25 * this.push : 0.42 + 0.3 * this.push) + this.swim * (0.75 + 0.25 * s));
       set(side > 0 ? 'armL' : 'armR', rx, 0, rz);
       const kick = this.swim * s * side * 0.55 + (1 - this.swim) * (-sw * (stuck ? 0.16 : 0.85) * (stuck ? 0.4 + this.stride + this.push : this.stride)) + this.air * side * 0.35;
       set(side > 0 ? 'legL' : 'legR', kick, 0, side * 0.02);
     }
     set('hair', 0, 0, 0); set('hairBack', 0, 0, 0);
-    set('tail', 0.12 + clamp(this.tail, -0.5, 2.2), 0, Math.sin(this.phase) * 0.18 * this.stride);
+    if (PAINTED) for (const side of [1, -1]) set(side > 0 ? 'tail' : 'tailR', clamp(this.tail, -0.5, 1.4) * 0.7, 0, side * (0.22 + clamp(this.tail, -0.4, 1.5) * 0.55 + Math.sin(this.phase * 2 + side) * 0.07 * this.stride));
+    else set('tail', 0.12 + clamp(this.tail, -0.5, 2.2), 0, Math.sin(this.phase) * 0.18 * this.stride);
     PARTS.forEach((d, i) => { this.mats[i].copy(P[i]).multiply(_m.makeTranslation(...d.at)); });
   }
 }

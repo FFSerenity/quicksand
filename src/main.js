@@ -2,7 +2,8 @@
 import { Vector3 } from 'three';
 import { Sim } from './sim.js';
 import { Look } from './look.js';
-import { T, TUNABLE } from './config.js';
+import { Painted } from './painted.js';
+import { T, TUNABLE, PAINTED } from './config.js';
 import { SPAWN, TREES, PITS, pitAt, poolInside, groundHeight } from './world.js';
 import * as snd from './audio.js';
 
@@ -12,8 +13,8 @@ const query = new URLSearchParams(location.search);
 const knob = k => { const [a, b] = k.split('.'); return b ? [T[a], b] : [T, a]; }, SLIDERS = TUNABLE.flatMap(([, list]) => list.map(([k]) => k));
 if (query.has('tune')) { try { const saved = JSON.parse(store.get('quicksandTune2') || '{}'); for (const k of SLIDERS) if (typeof saved[k] === 'number') { const [o, n] = knob(k); o[n] = saved[k]; } } catch (e) { /* start from the usual numbers */ } }
 
-const sim = new Sim(), look = new Look($('c'), sim);
-const cam = { yaw: SPAWN.yaw, pitch: 0.4, dist: 6.4, pos: new Vector3(), at: new Vector3(sim.p.x, 1.1, sim.p.z), near: 6.4, touched: 9 };
+const sim = new Sim(), look = new (PAINTED ? Painted : Look)($('c'), sim);
+const cam = { yaw: SPAWN.yaw, pitch: PAINTED ? 0.27 : 0.4, dist: 6.4, pos: new Vector3(), at: new Vector3(sim.p.x, 1.1, sim.p.z), near: 6.4, touched: 9 };
 
 // ---- touch: the left side walks, the jump button jumps, anywhere else turns the view, two fingers zoom ----
 const stick = { id: null, x0: 0, y0: 0, x: 0, y: 0 }, turning = new Map(), keys = new Set(); let press = false, held = false, pinch = 0;
@@ -89,6 +90,7 @@ function watch(ms) {
   if (pace.off) return; if (pace.skip > 0) { pace.skip--; return; } pace.t += ms; if (++pace.n < 75) return; const avg = pace.t / pace.n; pace.t = pace.n = 0;
   if (avg <= 21) return; const go = s => { look.scale = s; fit(); pace.skip = 40; };
   if (!pace.first) pace.first = avg;
+  if (look.lighten && look.lighten()) { pace.skip = 40; return; }                 // thinner grass first: nobody misses it
   if (look.scale > 0.95) go(Math.max(0.95, look.scale * 0.82));
   else { pace.off = true; if (avg > pace.first * 0.9) go(pace.full); }          // less detail didn't help (low-power mode holds an iPad at 30): sharp again
 }

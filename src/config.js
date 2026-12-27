@@ -1,6 +1,8 @@
 // Every number that decides how the game FEELS lives here. `?tune` shows sliders for the ones listed in TUNABLE.
 // Units: metres and seconds. The ground is y = 0 and the character is 1.8 tall.
 
+export const PAINTED = globalThis.__PAINTED__ === true;      // the storybook look; without it, the one made of blocks
+
 export const T = {
   // on land
   walkSpeed: 3.7,
@@ -35,7 +37,7 @@ export const T = {
 
   // water
   swimSpeed: 2.7,
-  floatDepth: 1.3,     // she floats with this much of her under water (m)
+  floatDepth: PAINTED ? 1.08 : 1.3,     // she floats with this much of her under water (m)
   duckDepth: 2.05,     // after a jump in the water she drops right under, this deep, so her hair gets washed too (m)
 };
 

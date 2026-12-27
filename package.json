@@ -3,8 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "esbuild src/main.js --bundle --format=iife --target=es2020 --outfile=game.js --servedir=. --serve=127.0.0.1:5195",
-    "build": "esbuild src/main.js --bundle --minify --format=iife --target=es2020 --outfile=game.js && node tools/stamp.mjs",
+    "dev": "esbuild game=src/main.js painted=src/main-painted.js --bundle --format=iife --target=es2020 --outdir=. --servedir=. --serve=127.0.0.1:5195",
+    "build": "esbuild game=src/main.js painted=src/main-painted.js --bundle --minify --format=iife --target=es2020 --outdir=. && node tools/stamp.mjs",
     "test": "node test/play.mjs"
   },
   "devDependencies": {
