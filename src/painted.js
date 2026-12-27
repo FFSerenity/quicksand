@@ -7,6 +7,7 @@ import { PARTS, PART, FACES, ATLAS, skinAt } from './body.js';
 import { seeded } from './sim.js';
 import { SteamHouse } from './steamhouse.js';
 import { Cave } from './cave.js';
+import { drawOutfit, OUTFIT } from './outfit.js';
 
 const lerp = (a, b, t) => a + (b - a) * t, clamp = (v, a, b) => Math.min(b, Math.max(a, v)), step = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 const HAZE = '#bfdcea';
@@ -209,45 +210,83 @@ export class Painted extends Look {
 
   // ---- the girl ----
   // By day she keeps a little light of her own. In the cave she is lit by what glows round her, and the sand and honey on her glow themselves.
-  get herLight() { return this.her ||= { uCaveC: { value: new THREE.Color() }, uCaveD: { value: new THREE.Vector3(0, 1, 0) } }; }
+  get herLight() { if (!this.outfit) { const t = this.outfit = new THREE.CanvasTexture(drawOutfit()); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; } return this.her ||= { uOutfit: { value: this.outfit }, uFaceA: { value: new THREE.Vector4(1, 0, 0, 0) }, uFaceB: { value: new THREE.Vector4(0, 0, 0.55, 1) }, uFaceC: { value: new THREE.Vector4(0.05, 0.022, 0, 0) }, uCaveC: { value: new THREE.Color() }, uCaveD: { value: new THREE.Vector3(0, 1, 0) } }; }
   get glow() { return `float rim = pow(1. - clamp(dot(normal, normalize(vViewPosition)), 0., 1.), 3.);
-        if (uBelow < .5) outgoingLight += diffuseColor.rgb * (vec3(.13, .14, .17) + vec3(1., .93, .8) * rim * .55);
+        // a band of light that lies across the strands, as on real hair
+        if (gHair > .5) { vec3 N = normalize(normal), up = normalize((viewMatrix * vec4(0., 1., 0., 0.)).xyz), T = normalize(up - N * dot(N, up) + N * (gLine - .5) * .42), L = uBelow < .5 ? normalize((viewMatrix * vec4(-.55, .62, .5, 0.)).xyz) : uCaveD, Hv = normalize(L + normalize(vViewPosition)); float th = dot(T, Hv), k = sqrt(max(0., 1. - th * th)), lit = smoothstep(-.35, .35, dot(N, L)); outgoingLight += (pow(k, 90.) * vec3(1., .86, .66) * .34 + pow(k, 18.) * ${glsl('#c9763a')} * .16) * lit * (1. - gCov) * (uBelow < .5 ? vec3(1.) : uCaveC * 1.3); }
+        if (uBelow < .5) outgoingLight += diffuseColor.rgb * (vec3(.17, .17, .19) + vec3(1., .93, .8) * rim * .55);
         else { float w = dot(normal, uCaveD) * .5 + .5; outgoingLight = outgoingLight * .55 + diffuseColor.rgb * uCaveC * (.30 + 1.15 * w * w) + (uCaveC * .6 + vec3(.10, .22, .34)) * rim * .8;
           vec3 own = mix(vec3(.62, .40, .16) * .55, pow(ti.rgb, vec3(2.2)) * .95, ti.a); outgoingLight += own * gCov * (1. - gHon) * (.42 + .75 * smoothstep(.55, .95, gG2.b)) + vec3(1., .52, .07) * gHon * (.30 + .25 * smoothstep(.2, 1.2, gH)); }
         `; }
-  // The hair is a shell; in front, below the line of her fringe, it is left out. Two waves make the strands, and at the sides it reaches down past her cheeks.
-  get cut() { return ['attribute float aHair; varying vec4 vLock;', 'vLock = vec4(position, aHair);', 'varying vec4 vLock; uniform vec3 uCaveC; uniform vec3 uCaveD;', `
-        if (vLock.w > .5 && vLock.z > .02) { float ax = abs(vLock.x), x = vLock.x, line = .015 + .042 * cos(x * 13. + .9) + .020 * abs(sin(x * 27. + .6)) - smoothstep(.185, .285, ax) * .36; if (vLock.y < line) discard; }`]; }
+  get matte() { return 'gMatte'; }
+  get weave() { return ' + gFab * (1. - gCov) * (1. - gHon * .7)'; }
+  // What each part is made of (aHair: 1 hair, 2 head, 3 tunic, 4 sleeve, 5 cuff and hand, 6 thigh, 7 shin, 8 shoe, 9 pigtail; + .5 on the right leg).
+  // The hair is a shell; in front, below the line of her fringe, it is left out. Knit, denim, strands and her whole face are worked out here,
+  // so they are sharp however close the camera comes, and the face can change smoothly.
+  get cut() { return ['attribute float aHair; varying vec4 vLock;', 'vLock = vec4(position, aHair);', `varying vec4 vLock; uniform vec3 uCaveC; uniform vec3 uCaveD; uniform sampler2D uOutfit; uniform vec4 uFaceA; uniform vec4 uFaceB; uniform vec4 uFaceC; float gFab; float gMatte; float gHair; float gLine;
+      // uFaceA: lid (0 shut, 1 open), how merry a shut eye looks, gaze x, y. uFaceB: brows up, brows tilted, blush, size of the eyes. uFaceC: mouth width, curve, open, teeth.
+      vec3 herFace(vec2 p, vec3 c, float px, out float eye) {
+        float ax = abs(p.x), s = p.x < 0. ? -1. : 1.; vec3 dark = ${glsl('#3a2222')}, brown = ${glsl('#7e4a2c')}, white = vec3(1.);
+        c = mix(c, ${glsl('#f58f80')}, smoothstep(.090, .015, length(vec2((ax - .225) * .85, p.y + .135))) * uFaceB.z); c = mix(c, ${glsl('#e59a76')}, smoothstep(.017, .004, length((p - vec2(0., -.092)) * vec2(1., 1.5))) * .5);
+        vec2 R = vec2(.052, .078) * uFaceB.w, e0 = vec2(ax - .14, p.y + .035), e = vec2(p.x - s * .14 - uFaceA.z * .015, e0.y - uFaceA.w * .011), n = e / R; float aa = px / R.y, lid = uFaceA.x;
+        float curve = mix(mix(-.40, .52, uFaceA.y), 1.05, clamp(lid, 0., 1.05)), nx = e0.x / (R.x * 1.24), yl = curve * sqrt(max(0., 1. - nx * nx)), low = -1.1 + max(0., uFaceA.y - .2) * lid * .7;
+        eye = smoothstep(1. + aa, 1. - aa, length(n)) * smoothstep(-aa, aa, yl - e0.y / R.y) * smoothstep(-aa, aa, e0.y / R.y - low) * smoothstep(.06, .22, lid);
+        vec3 ic = mix(dark, brown, smoothstep(.15, -.95, n.y)); ic = mix(ic, ${glsl('#c98a52')}, smoothstep(.62, .1, length((n - vec2(0., -.78)) * vec2(.8, 1.)))  * .75); ic = mix(ic, dark, smoothstep(.40, .30, length(n - vec2(0., .02))) * .8);
+        vec2 hl = vec2(p.x - s * .14 - uFaceA.z * .006, e0.y - uFaceA.w * .005); float big = .019 * mix(1., 1.22, smoothstep(1.02, 1.15, uFaceB.w)); ic = mix(ic, white, smoothstep(big + px, big - px, length(hl - vec2(-.018, .031)))); ic = mix(ic, white, smoothstep(.0095 + px, .0095 - px, length(hl - vec2(.018, -.033))) * .85);
+        c = mix(c, ic, eye);
+        // lashes along the lid, with a flick at the outer end; brows
+        float ink = 0.; float lash = abs(e0.y / R.y - yl) * R.y / sqrt(1. + pow(curve * nx * 1.2, 2.) * 3.), th = .0088 * (1.12 - .55 * nx * nx); { float k = smoothstep(th + px, th - px, lash) * step(abs(nx), 1.); c = mix(c, dark, k); ink = max(ink, k); }
+        vec2 f0 = vec2(R.x * 1.10, R.y * (curve * .40)), fd = normalize(vec2(1., .55 * sign(curve + .3))), fp = e0 - f0; float ft = clamp(dot(fp, fd), 0., .024); c = mix(c, dark, smoothstep(.0055 + px, .0055 - px, length(fp - fd * ft) + ft * .16));
+        float bx = ax - .148, by = .066 + uFaceB.x - uFaceB.y * bx * 1.0 - 4.6 * bx * bx, bw = .0085 * (1. - .42 * abs(bx) / .05); c = mix(c, ${glsl('#5b3422')}, smoothstep(bw + px, bw - px, abs(p.y - by)) * smoothstep(.052, .046, abs(bx)) * .85);
+        // mouth: two lines that part
+        float mx = p.x / uFaceC.x, my = -.158 - uFaceC.z * .18 + uFaceC.y * mx * mx, half_ = uFaceC.z * .5 * sqrt(max(0., 1. - mx * mx)), d = max(my - half_ * 1.35 - p.y, p.y - my - half_ * .65), in_ = smoothstep(px, -px, d) * step(.004, uFaceC.z);
+        vec3 deep = mix(${glsl('#a8323c')}, ${glsl('#f58a8a')}, smoothstep(my - half_ * .35, my - half_ * 1.0, p.y)); deep = mix(deep, mix(white, vec3(.72, .60, .60), smoothstep(.0035, .0, abs(fract(p.x * 55. + .5) - .5) / 55.)), uFaceC.w); float ml = .0068 * (1. - .30 * mx * mx);
+        float ends = smoothstep(1. + px / uFaceC.x, 1. - px / uFaceC.x, abs(mx)); c = mix(c, deep, in_ * ends); { float k = smoothstep(ml + px, ml - px, abs(d)) * ends; c = mix(c, ${glsl('#a03038')}, k); ink = max(ink, max(k, in_ * ends)); } eye = max(eye, ink); return c;      // eyes, lashes and mouth: the sand leaves them free
+      }`, `
+        { float kd = floor(vLock.w + .01), rt = step(.25, fract(vLock.w)), an = atan(vLock.x, vLock.z), det = smoothstep(8.5, 3., length(vViewPosition)), px = max(length(fwidth(vLock.xy)) * .7, .0006); gFab = 0.; gMatte = .78; gHair = 0.; gLine = 0.;
+        if (kd == 1. && vLock.z > .02) { float ax = abs(vLock.x), x = vLock.x, line = .015 + .042 * cos(x * 13. + .9) + .020 * abs(sin(x * 27. + .6)) - smoothstep(.185, .285, ax) * .36; if (vLock.y < line) discard; diffuseColor.rgb *= mix(.62, 1., smoothstep(0., .035, vLock.y - line)); }
+        // strands: long streaks from the crown (or the tie) down, some lighter, some darker
+        if (kd == 1. || kd == 9.) { float a = abs(an) * (kd == 1. ? 1. : .45), v = vLock.y, tie = kd == 9. ? smoothstep(.178, .188, v) : 0.; float st = texture2D(uNoise, vec2(a * .95 + v * .10, v * .13 + kd)).r, st2 = texture2D(uNoise, vec2(a * 3.8 + v * .22, v * .20 + .3)).g, st3 = texture2D(uNoise, vec2(a * 6.5, v * .16 + .7)).b; float lock = smoothstep(.36, .64, st * .55 + st2 * .45);
+          vec3 h = mix(${glsl('#4d2a1a')}, ${glsl('#8a5030')}, lock); h = mix(h, ${glsl('#b9773f')}, smoothstep(.56, .78, st2 * .7 + st3 * .3) * .38); h *= .95 + .10 * st3 * det; if (kd == 1.) h *= mix(.72, 1., smoothstep(-.42, -.18, v)); else h *= mix(.75, 1.05, smoothstep(-.27, .05, v)); diffuseColor.rgb = mix(h * diffuseColor.a, diffuseColor.rgb, tie); gFab = 0.; gMatte = mix(.60, .30, tie); gHair = 1. - tie; gLine = st * .4 + st2 * .6; }
+        diffuseColor.a = 1.;
+        if (kd == 2. && vLock.z > .05) { float eye; diffuseColor.rgb = herFace(vLock.xy, diffuseColor.rgb, px, eye); if (eye > .5) diffuseColor.a = 0.; gMatte = mix(.72, .30, eye); }
+        // knitting: columns of small Vs
+        if (kd == 3. || kd == 4. || (kd == 5. && vLock.y > .012)) { float K = kd == 3. ? 52. : 20., col = an / 6.28318 * K, fx = abs(fract(col) - .5) * 2., row = fract(vLock.y * 74. + fx * .55), up = smoothstep(0., .30, row) * smoothstep(1., .62, row) * smoothstep(1., .72, fx); gFab = up * .0060 * det; diffuseColor.rgb *= mix(1., .86 + .20 * up, det); gMatte = .92; }
+        // denim: a fine speckle, and a seam down each side
+        if (kd == 6. || (kd == 7. && vLock.y > -.046)) { float tw = texture2D(uNoise, vec2(an * .5 + vLock.y * 3.1, vLock.y * 3.1 - an * .5) * 1.9).g, wear = texture2D(uNoise, vLock.xy * 2.3 + rt).r, sd = abs(abs(an) - 1.5708) * .09; diffuseColor.rgb *= mix(1., .80 + .40 * tw, det) * (.90 + .22 * wear); diffuseColor.rgb = mix(diffuseColor.rgb, ${glsl('#aab0ee')}, smoothstep(.0035, .0015, abs(sd - .006)) * step(.5, fract(vLock.y * 46.)) * det * .8); gFab = tw * .003 * det + smoothstep(.006, .0, sd) * .004; gMatte = .88; }
+        if (kd == 8.) gMatte = vLock.y < -.030 ? .75 : .34;
+        // what is sewn on
+        vec2 duv = vec2(-1.); float m = 1.; if (kd == 3.) { duv = vec2(clamp((vLock.z < 0. ? -vLock.x : vLock.x) / .64 + .5, .004, .996) * .5 + (vLock.z < 0. ? .5 : 0.), .5 + clamp(vLock.y / .64 + .5, .004, .996) * .5); m = smoothstep(.02, .07, abs(vLock.z)); }
+        else if (kd == 6. || kd == 7.) { duv = vec2((clamp(vLock.x / .24 + .5, .02, .98) + rt) * .25, clamp(vLock.y / .34 + .5, .02, .98) * .25 + (kd == 6. ? .25 : 0.)); m = kd == 6. ? smoothstep(.0, .04, vLock.z) : 1.; }
+        else if (kd == 8.) { duv = vec2(.5 + clamp(vLock.x / .26 + .5, .01, .99) * .5, clamp(vLock.z / .40 + .5, .01, .99) * .5); m = smoothstep(-.014, .002, vLock.y); }
+        if (duv.x >= 0.) { vec4 art = textureLod(uOutfit, duv, clamp(log2(px * ${(OUTFIT / 1.28).toFixed(1)}), 0., 6.)); art.a *= m; diffuseColor.rgb = mix(diffuseColor.rgb, art.rgb, art.a); gFab = mix(gFab, .004 + dot(art.rgb, vec3(.33)) * .003, art.a); } }`]; }
   girl() { super.girl(); this.parts[PART.hair].castShadow = false; }      // (its shadow would not have the opening, and would fall on her face)
 
   // Her picture is painted from the shape: every dot knows where on her it is, so a stripe is simply "between these two heights".
   skin() {
-    const S = this.fine = 7, W = ATLAS.w * S, H = ATLAS.h * S, px = this.skinPx = new Uint8Array(W * H * 4), n = (x, y) => fbm(x * 9 + 3, y * 9 + 5, 2) - 0.5; this.faceTile = ATLAS.tiles.find(t => t.pi === PART.head && t.fi === 4);
-    const K = { skin: '#fbd3b0', shirt: '#2fa79c', deep: '#1f8a86', cream: '#fff1da', pants: '#5a62b8', shoe: '#e9695f', sole: '#fff1da', hair: '#5b3422', shine: '#a3663c', tie: '#f0626f' }; for (const k in K) { const v = parseInt(K[k].slice(1), 16); K[k] = [v >> 16, v >> 8 & 255, v & 255]; }
-    const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t), e = 0.006, over = (v, at) => step(at - e, at + e, v);
-    this.paint = (t, f) => { for (let j = 0; j < t.nv * S; j++) for (let i = 0; i < t.nu * S; i++) { const [c, a] = f(skinAt(PARTS[t.pi], FACES[t.fi], clamp((i - S / 2 + 0.5) / ((t.nu - 1) * S), 0, 1), clamp((j - S / 2 + 0.5) / ((t.nv - 1) * S), 0, 1))), k = ((t.y * S + j) * W + t.x * S + i) * 4; px[k] = c[0]; px[k + 1] = c[1]; px[k + 2] = c[2]; px[k + 3] = a; } };
-    const strands = (p, a) => mix(mix(K.hair, K.shine, clamp(0.35 + n(Math.atan2(p[0], p[2]) * 1.5, p[1] * 0.12) * 1.5, 0, 1) * 0.6), K.shine, step(0.10, 0.02, Math.abs(p[1] - a)) * 0.35);
-    const coat = { torso: p => { const h = p[1] + 0.3; let c = mix(K.deep, K.shirt, step(0, 0.35, h)); c = mix(c, K.cream, over(h, 0.075) - over(h, 0.115)); c = mix(c, K.cream, over(h, 0.52)); return mix(c, K.cream, p[2] > 0 ? step(0.021, 0.015, Math.hypot(p[0], (h - 0.42) % 0.12 - 0.02)) * over(h, 0.2) : 0); },
-      head: () => K.skin, arm: p => { const h = p[1] + 0.23; let c = mix(K.skin, K.shirt, over(h, 0.19)); return mix(c, K.cream, over(h, 0.165) - over(h, 0.20)); }, leg: p => { const h = p[1] + 0.25; let c = mix(K.shoe, K.pants, over(h, 0.145)); c = mix(c, K.cream, over(h, 0.13) - over(h, 0.165)); return mix(K.sole, c, over(h, 0.03)); },
-      hair: p => strands(p, 0.16), hairBack: p => strands(p, 0), tai: p => { const h = 0.27 - p[1]; return mix(K.tie, strands(p, 0.03), over(h, 0.085)); } };
-    for (const t of ATLAS.tiles) if (t !== this.faceTile) { const name = PARTS[t.pi].name, f = coat[name] || coat[name.slice(0, 3)]; this.paint(t, p => { const c = f(p), g = 1 + n(p[0] + p[2], p[1]) * 0.05; return [[clamp(c[0] * g, 0, 255), clamp(c[1] * g, 0, 255), clamp(c[2] * g, 0, 255)], 255]; }); }
-    this.K = K; this.face('calm'); const map = this.skinTex = new THREE.DataTexture(px, W, H); map.colorSpace = THREE.SRGBColorSpace; map.magFilter = map.minFilter = THREE.LinearFilter; map.needsUpdate = true; return map;
+    const S = this.fine = 8, W = ATLAS.w * S, H = ATLAS.h * S, px = this.skinPx = new Uint8Array(W * H * 4), K = { skin: '#fbd3b0', shirt: '#2fa79c', deep: '#1f8a86', cream: '#fff1da', pants: '#5a62b8', hem: '#7d86d6', shoe: '#e9695f', sole: '#fff1da', tie: '#f0626f', white: '#ffffff' }; for (const k in K) { const v = parseInt(K[k].slice(1), 16); K[k] = [v >> 16, v >> 8 & 255, v & 255]; }
+    const mix = (a, b, t) => t <= 0 ? a : t >= 1 ? b : [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t], e = 0.004, over = (v, at) => step(at - e, at + e, v);
+    const coat = {
+      torso: p => { const h = p[1] + 0.3; let c = mix(K.deep, K.shirt, step(0, 0.32, h)); c = mix(c, K.cream, over(h, 0.066) - over(h, 0.104)); return mix(c, K.cream, over(h, 0.545)); },
+      head: p => mix(K.skin, [255, 226, 200], step(-0.2, 0.25, p[1]) * 0.25), arm: p => mix(K.deep, K.shirt, step(0.16, 0.02, p[1])), for: p => { const y = p[1]; let c = mix(K.skin, K.cream, over(y, 0.004)); c = mix(c, K.shirt, over(y, 0.036)); return y < -0.02 ? mix(c, [246, 178, 148], step(-0.09, -0.14, y) * 0.35) : c; },
+      leg: p => mix([74, 82, 160], K.pants, step(0.15, 0.03, p[1])), shi: p => { const y = p[1]; let c = mix(K.cream, K.hem, over(y, -0.046)); return mix(c, K.pants, over(y, -0.014)); },
+      foo: p => { const y = p[1]; let c = mix(K.sole, K.shoe, over(y, -0.034)); c = mix(c, [196, 80, 74], over(y, -0.040) - over(y, -0.032)); return p[2] < 0.02 ? mix(c, K.cream, over(y, 0.050)) : c; },
+      hai: () => K.white, tai: p => p[1] > 0.183 ? K.tie : K.white };
+    // the shape is worked out on the dots of the coat and read off in between, which is a great deal quicker than for every pixel
+    for (const t of ATLAS.tiles) { const p = PARTS[t.pi], f = FACES[t.fi], fn = coat[p.name] || coat[p.name.slice(0, 3)], G = []; for (let j = 0; j < t.nv; j++) for (let i = 0; i < t.nu; i++) G.push(skinAt(p, f, i / (t.nu - 1), j / (t.nv - 1)));
+      for (let j = 0; j < t.nv * S; j++) for (let i = 0; i < t.nu * S; i++) { const a = clamp((i - S / 2 + 0.5) / S, 0, t.nu - 1), b = clamp((j - S / 2 + 0.5) / S, 0, t.nv - 1), i0 = Math.min(t.nu - 2, Math.floor(a)), j0 = Math.min(t.nv - 2, Math.floor(b)), u = a - i0, v = b - j0, k0 = j0 * t.nu + i0, q = [0, 1, 2].map(c => (G[k0][c] * (1 - u) + G[k0 + 1][c] * u) * (1 - v) + (G[k0 + t.nu][c] * (1 - u) + G[k0 + t.nu + 1][c] * u) * v), c = fn(q), k = ((t.y * S + j) * W + t.x * S + i) * 4; px[k] = c[0]; px[k + 1] = c[1]; px[k + 2] = c[2]; px[k + 3] = 255; } }
+    const map = this.skinTex = new THREE.DataTexture(px, W, H); map.colorSpace = THREE.SRGBColorSpace; map.magFilter = map.minFilter = THREE.LinearFilter; map.needsUpdate = true; return map;
   }
-  face(mood) {
-    if (this.mood === mood) return; this.mood = mood; const K = this.K, mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t), in_ = (d, r) => step(r + 0.004, r - 0.004, d), D = [58, 34, 34], B = [126, 74, 44], L = [255, 255, 255], M = [186, 66, 72], T = [246, 134, 134], R = [246, 150, 136], big = mood === 'oh' ? 1.12 : 1;
-    const arc = (x, y, cx, cy, r, w, lo, hi) => { const a = Math.atan2(y - cy, x - cx); return a > lo && a < hi ? in_(Math.abs(Math.hypot(x - cx, y - cy) - r), w) : 0; };
-    this.paint(this.faceTile, ([x, y]) => {
-      let c = mix(K.skin, [255, 226, 200], step(-0.2, 0.25, y) * 0.25), open = 255; const ax = Math.abs(x), s = Math.sign(x) || 1;
-      c = mix(c, R, step(0.085, 0.02, Math.hypot((ax - 0.225) * 0.85, y + 0.135)) * 0.62);
-      if (mood === 'shut') c = mix(c, D, arc(ax, y, 0.14, -0.045, 0.058, 0.009, 0.35, 2.8));
-      else { const ex = (ax - 0.14) / (0.052 * big), ey = (y + 0.035) / (0.078 * big), q = Math.hypot(ex, ey) * 0.06, on = in_(q, 0.06); if (on > 0) { let e = mix(D, B, step(0.2, -0.9, ey)); e = mix(e, L, in_(Math.hypot((x - s * 0.14 + 0.018), y + 0.004), 0.019)); e = mix(e, L, in_(Math.hypot((x - s * 0.14 - 0.018), y + 0.068), 0.009) * 0.85); c = mix(c, e, on); if (on > 0.5) open = 0; } c = mix(c, D, arc(ax, y, 0.143, -0.04, 0.083 * big, 0.0075, 0.45, 2.45)); }
-      c = mix(c, K.hair, arc(ax, y, 0.145, mood === 'oh' ? 0.055 : 0.03, 0.075, 0.006, 1.0, 2.1) * 0.75);
-      if (mood === 'oh') { const q = Math.hypot(x / 0.034, (y + 0.175) / 0.042) * 0.04; c = mix(c, M, in_(q, 0.04)); c = mix(c, T, in_(q, 0.04) * step(-0.18, -0.205, y)); }
-      else if (mood === 'happy') { const q = Math.hypot(x, (y + 0.135)); if (y < -0.135) { c = mix(c, M, in_(q, 0.062)); c = mix(c, T, in_(q, 0.062) * step(-0.165, -0.185, y)); } }
-      else c = mix(c, M, arc(x, y, 0, -0.105, 0.058, 0.0065, -2.55, -0.6));
-      return [c, open];
-    });
-    if (this.skinTex) this.skinTex.needsUpdate = true;
+  // ---- her face ----
+  // each mood: lid, merry, brows up, brows tilted (+: worried), blush, size of the eyes, mouth width, curve, open, teeth
+  static FACES = {
+    calm: [1, 0, 0, 0, 0.55, 1, 0.046, 0.017, 0, 0], happy: [1, 0.35, 0.004, 0, 0.70, 1, 0.060, 0.026, 0.050, 0], joy: [0, 1, 0.012, 0.05, 0.85, 1, 0.066, 0.030, 0.062, 0], wow: [1.05, 0, 0.022, 0.08, 0.65, 1.16, 0.046, 0.010, 0.085, 0],
+    oh: [1.05, 0, 0.020, 0.30, 0.5, 1.12, 0.032, -0.004, 0.072, 0], worry: [0.96, 0, 0.012, 0.36, 0.5, 1.03, 0.036, -0.012, 0.012, 0], strain: [0, 0.75, -0.012, -0.42, 0.95, 1, 0.050, -0.006, 0.040, 1], squint: [0, 0.9, -0.006, -0.12, 0.6, 1, 0.030, -0.004, 0, 0],
+    yawn: [0, 0, 0.016, 0.22, 0.6, 1, 0.044, 0.0, 0.125, 0], sleepy: [0.46, 0, 0.006, 0.12, 0.6, 1, 0.034, 0.006, 0, 0], shut: [0, 0, 0, 0, 0.55, 1, 0.034, 0.004, 0, 0] };
+  faceNow(dt) {
+    const s = this.sim, P = s.pose, want = Painted.FACES[s.mood === 'calm' || s.mood === 'happy' ? P.face || s.mood : s.mood === 'shut' ? 'shut' : P.face === 'squint' ? 'squint' : s.mood] || Painted.FACES.calm, f = this.faceV ||= [...want], k = 1 - Math.exp(-13 * dt);
+    for (let i = 0; i < 10; i++) f[i] += (want[i] - f[i]) * k; this.blink -= dt; if (this.blink < -0.16) this.blink = Math.random() < 0.18 ? 0.10 : 1.6 + Math.random() * 3.6;      // now and then twice in a row
+    const shut = this.blink < 0 ? Math.sin(Math.min(1, -this.blink / 0.16) * Math.PI) ** 0.7 : 0, U = this.her, wob = s.mood === 'strain' ? Math.sin(s.time * 40) * 0.003 : 0; U.uFaceA.value.set(f[0] * (1 - shut), f[1] * (1 - 0.8 * shut * f[0]), P.eyes[0], P.eyes[1]); U.uFaceB.value.set(f[2] - shut * 0.004, f[3], f[4], f[5]); U.uFaceC.value.set(f[6] + wob, f[7], Math.max(0, f[8] - 0.002), f[9]);
   }
   boxFor(p, pi) {
     const pos = [], nor = [], uv = [], cu = [], idx = [], S = this.fine, a3 = new THREE.Vector3(), b3 = new THREE.Vector3();
@@ -264,7 +303,7 @@ export class Painted extends Look {
     const meet = new Map(), key = i => Math.round(pos[i] * 2000) + ',' + Math.round(pos[i + 1] * 2000) + ',' + Math.round(pos[i + 2] * 2000);
     for (let i = 0; i < pos.length; i += 3) { const k = key(i), m = meet.get(k) || meet.set(k, [0, 0, 0]).get(k); for (let q = 0; q < 3; q++) m[q] += nor[i + q]; }
     for (let i = 0; i < pos.length; i += 3) { const m = meet.get(key(i)), l = Math.hypot(...m) || 1; for (let q = 0; q < 3; q++) nor[i + q] = m[q] / l; }
-    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('aCoat', new THREE.Float32BufferAttribute(cu, 2)); g.setAttribute('aHair', new THREE.Float32BufferAttribute(new Float32Array(pos.length / 3).fill(p.name === 'hair' ? 1 : 0), 1)); g.setIndex(idx); return g;
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('aCoat', new THREE.Float32BufferAttribute(cu, 2)); g.setAttribute('aHair', new THREE.Float32BufferAttribute(new Float32Array(pos.length / 3).fill({ hair: 1, head: 2, torso: 3, armL: 4, armR: 4, foreL: 5, foreR: 5, legL: 6, legR: 6.5, shinL: 7, shinR: 7.5, footL: 8, footR: 8.5, tail: 9, tailR: 9 }[p.name]), 1)); g.setIndex(idx); return g;
   }
 
   lighten() { if (this.cave.on) { const on = this.cave.uMirror.value; this.cave.uMirror.value = 0; return !!on; } if (this.lush < 0.5) return false; this.lush *= 0.72; return true; }
@@ -276,6 +315,7 @@ export class Painted extends Look {
     for (const q of this.patches) { const d = Math.hypot(q.at.x - cam.pos.x, q.at.z - cam.pos.z); q.m.count = Math.ceil(q.all * this.lush * clamp(1.25 - d / q.far, 0.3, 1)); }
     for (const b of this.balloons) { const { y, x, n } = b.userData; b.position.y = y + Math.sin(t * 0.25 + n * 2) * 0.7; b.position.x = x + Math.sin(t * 0.03 + n) * 5; b.rotation.y = t * 0.03 + n; }
     const hidden = this.sim.cannon && this.sim.cannon.phase === 'up'; for (const m of this.parts) m.visible = !hidden;
+    if (this.sim.cannon && /aim|fuse/.test(this.sim.cannon.phase)) for (const n of ['leg', 'shin', 'foot']) for (const k of 'LR') this.parts[PART[n + k]].visible = false;      // they are inside the chimney, which is narrower than she is
     if (this.sim.goo.rainbow.busy > -0.5) this.rainbowMesh.userData.follow();
     this.steam.draw(dt); super.draw(dt, cam);
   }

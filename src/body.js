@@ -25,21 +25,31 @@ const BLOCKS = [
 // The painted look has a rounder girl with a big head. Same parts, so she moves and gets dirty in the same way.
 // round: how round the box is (m); shape(p): pulls the rounded box into its final form, p is measured from the middle of the box
 const bump01 = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
-const leg = p => { const foot = bump01(-0.13, -0.2, p[1]), k = 1.06 - 0.16 * bump01(0.2, -0.1, p[1]) + 0.24 * foot; p[0] *= k; p[2] = p[2] * k + 0.035 * foot; }, arm = p => { const hand = bump01(-0.08, -0.17, p[1]), k = 0.86 + 0.3 * bump01(0.2, -0.02, p[1]) * (1 - hand) + 0.12 * hand; p[0] *= k; p[2] *= k; };
+// Arms and legs come in pieces that overlap in round joints. An arm: sleeve down to a cuff that stands out, then the hand with a thumb.
+const upper = p => { const k = 0.90 + 0.12 * bump01(0.1, -0.08, p[1]); p[0] *= k; p[2] *= k; };
+const fore = p => { const y = p[1], sleeve = bump01(-0.004, 0.012, y), hand = 0.80 + 0.19 * bump01(0.0, -0.06, y), k = hand + (1.03 + 0.13 * bump01(0.14, 0.03, y) - hand) * sleeve, thumb = Math.exp(-(((y + 0.055) / 0.030) ** 2) - (p[0] / 0.045) ** 2) * (p[2] > 0 ? (p[2] / 0.083) ** 2 : 0); p[0] *= k * (1 - 0.12 * (1 - sleeve)); p[2] = p[2] * k + 0.036 * thumb; };
+// a leg: trousers with a turned-up hem, a sock, and a shoe of its own
+const thigh = p => { const k = 1.07 - 0.13 * bump01(0.14, -0.12, p[1]); p[0] *= k; p[2] *= k; };
+const shin = p => { const y = p[1], hem = bump01(-0.052, -0.040, y), k = 0.80 + (0.98 + 0.12 * bump01(-0.004, -0.014, y) - 0.80) * hem; p[0] *= k; p[2] *= k; };
+const shoe = p => { const toe = bump01(-0.03, 0.12, p[2]), k = 0.92 + 0.12 * toe; p[0] *= k; if (p[1] > 0) p[1] -= 0.042 * toe * (p[1] / 0.0675); if (p[1] < 0) p[1] = Math.max(p[1], -0.0675 + 0.012 * bump01(0.10, 0.15, p[2])); };
 const pigtail = side => p => { const t = (0.27 - p[1]) / 0.54, k = 0.32 + 0.80 * bump01(0.08, 0.40, t) - 0.80 * bump01(0.5, 1, t); p[0] = p[0] * k + side * (0.10 * Math.sin(t * 2.2) - 0.05); p[2] *= k; };
 const DOLL = [
   { name: 'torso', parent: -1, pivot: [0, 0.42, 0], at: [0, 0.29, 0], size: [0.5, 0.6, 0.38], round: 0.15, shape: p => { const t = (p[1] + 0.3) / 0.6, k = 1.08 - 0.40 * bump01(0.05, 1, t) + 0.10 * bump01(0.3, 0, t); p[0] *= k; p[2] *= k; } },      // a tunic, wider at the hem
   { name: 'head', parent: 0, pivot: [0, 0.55, 0], at: [0, 0.32, 0.01], size: [0.7, 0.64, 0.64], round: 0.29, shape: p => { const k = 1 - 0.10 * bump01(0, -0.32, p[1]); p[0] *= k; p[2] *= k; } },
-  { name: 'armL', parent: 0, pivot: [0.2, 0.47, 0], at: [0.015, -0.19, 0], size: [0.17, 0.46, 0.17], round: 0.084, shape: arm },
-  { name: 'armR', parent: 0, pivot: [-0.2, 0.47, 0], at: [-0.015, -0.19, 0], size: [0.17, 0.46, 0.17], round: 0.084, shape: arm },
-  { name: 'legL', parent: -1, pivot: [0.12, 0.5, 0], at: [0, -0.25, 0], size: [0.19, 0.5, 0.2], round: 0.085, shape: leg },
-  { name: 'legR', parent: -1, pivot: [-0.12, 0.5, 0], at: [0, -0.25, 0], size: [0.19, 0.5, 0.2], round: 0.085, shape: leg },
-  // the hair is a bigger ball over the head; the opening for her face, with the line of the fringe, is cut out when it is drawn (painted.js)
-  { name: 'hair', parent: 1, pivot: [0, 0, 0], at: [0, 0.41, -0.035], size: [0.775, 0.70, 0.74], round: 0.31, shape: p => { const curl = bump01(-0.12, -0.34, p[1]); p[0] *= 1 - 0.1 * curl; p[2] *= 1 - 0.06 * curl; } },
-  { name: 'hairBack', parent: 1, pivot: [0, 0, 0], at: [0, 0.2, -0.16], size: [0.58, 0.36, 0.38], round: 0.17, shape: p => { const k = 1 - 0.25 * bump01(0, -0.18, p[1]); p[0] *= k; } },
+  { name: 'armL', parent: 0, pivot: [0.2, 0.47, 0], at: [0.008, -0.085, 0], size: [0.17, 0.275, 0.17], round: 0.084, shape: upper },
+  { name: 'armR', parent: 0, pivot: [-0.2, 0.47, 0], at: [-0.008, -0.085, 0], size: [0.17, 0.275, 0.17], round: 0.084, shape: upper },
+  { name: 'legL', parent: -1, pivot: [0.115, 0.5, 0], at: [0, -0.115, 0], size: [0.19, 0.32, 0.2], round: 0.085, shape: thigh },
+  { name: 'legR', parent: -1, pivot: [-0.115, 0.5, 0], at: [0, -0.115, 0], size: [0.19, 0.32, 0.2], round: 0.085, shape: thigh },
+  // the hair is a bigger ball over the head, drawn down over the nape at the back; the opening for her face, with the line of the fringe, is
+  // cut out when it is drawn (painted.js)
+  { name: 'hair', parent: 1, pivot: [0, 0, 0], at: [0, 0.41, -0.035], size: [0.775, 0.70, 0.74], round: 0.31, shape: p => { const curl = bump01(-0.12, -0.34, p[1]), nape = bump01(0.10, -0.16, p[2]) * bump01(-0.02, -0.30, p[1]), lock = 0.012 * Math.sin(Math.atan2(p[0], -p[2]) * 9); p[0] *= 1 - 0.1 * curl - 0.05 * nape; p[2] *= 1 - 0.06 * curl; p[1] -= nape * (0.105 + lock); } },
   // two pigtails: you see her from behind most of the time, and there they show
   { name: 'tail', parent: 1, pivot: [0.33, 0.45, -0.10], at: [0.055, -0.2, 0], size: [0.27, 0.54, 0.25], round: 0.115, shape: pigtail(1) },
   { name: 'tailR', parent: 1, pivot: [-0.33, 0.45, -0.10], at: [-0.055, -0.2, 0], size: [0.27, 0.54, 0.25], round: 0.115, shape: pigtail(-1) },
+  ...[['L', 2, 4, 0.015], ['R', 3, 5, -0.015]].flatMap(([n, arm, leg, x], i) => [
+    { name: 'fore' + n, parent: arm, pivot: [x, -0.185, 0], at: [0, -0.105, 0], size: [0.165, 0.29, 0.165], round: 0.082, shape: fore },
+    { name: 'shin' + n, parent: leg, pivot: [0, -0.235, 0], at: [0, -0.09, 0], size: [0.18, 0.27, 0.19], round: 0.085, shape: shin },
+    { name: 'foot' + n, parent: 10 + i * 3, pivot: [0, -0.19, 0], at: [0, -0.008, 0.045], size: [0.2, 0.135, 0.3], round: 0.062, shape: shoe }]),
 ];
 export const PARTS = PAINTED ? DOLL : BLOCKS;
 export const SHOULDER = PARTS[0].pivot[1] + PARTS[2].pivot[1];
@@ -193,7 +203,7 @@ export class Coat {
 
 // ---- posing ----
 const _e = new Euler(), _q = new Quaternion(), _p = new Vector3(), _s = new Vector3(), _one = new Vector3(1, 1, 1), _m = new Matrix4();
-const place = (out, parent, px, py, pz, rx, ry, rz, s) => {
+export const place = (out, parent, px, py, pz, rx, ry, rz, s) => {
   _m.compose(_p.set(px, py, pz), _q.setFromEuler(_e.set(rx, ry, rz, 'YXZ')), s || _one);
   return parent ? out.multiplyMatrices(parent, _m) : out.copy(_m);
 };

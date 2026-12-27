@@ -1,6 +1,6 @@
 // Everything you see. It only reads the game (sim.js); nothing here changes the rules.
 import * as THREE from 'three';
-import { HONEY, SAND, PITS, POOL, MIDDLE, PLAY_R, TREES, ROCKS, COMBS, HUES, pitAt, sandInside, poolInside, groundHeight } from './world.js';
+import { HONEY, SAND, PITS, POOL, MIDDLE, PLAY_R, TREES, ROCKS, COMBS, HUES, beeAt, pitAt, sandInside, poolInside, groundHeight } from './world.js';
 import { BODY_H } from './config.js';
 import { PARTS, PART, FACES, ATLAS } from './body.js';
 import { seeded } from './sim.js';
@@ -263,6 +263,10 @@ export class Look {
   // ---- the character ----
   get glow() { return ''; }
   get herLight() { return {}; }
+  get matte() { return '.72'; }
+  get weave() { return ''; }
+  // blinking, and the face for her mood
+  faceNow(dt) { const s = this.sim; this.blink -= dt; if (this.blink < -0.12) this.blink = 1.8 + Math.random() * 3.5; this.face(this.blink < 0 && s.mood !== 'shut' ? 'shut' : s.mood); }
   get cut() { return ['', '', '', '']; }         // pieces for the shader that cut the face out of the hair
   // the picture of her clothes and face
   skin() {
@@ -289,12 +293,13 @@ export class Look {
         float open = step(.5, diffuseColor.a); diffuseColor.a = 1.; gWetS = m.g;                // open eyes stay clear
         gCov = smoothstep(-.03, .05, m.r - .2 - (g1.g - .5) * .55 - (gG.b - .5) * .30) * smoothstep(.04, .16, m.r) * open; gGr = gG.r * .6 + gG2.r * .4;
         vec3 sandC = sandy(mix(${glsl('#e9b368')}, ${glsl('#f7d796')}, g1.r)) * (.82 + .32 * g3.g);
-        vec4 ti = texture2D(uTints, vCoat + (gG.rg - .5) * vec2(${(1.5 / W).toFixed(5)}, ${(1.5 / H).toFixed(5)})); if (ti.a > .01) sandC = mix(sandC, tinted(pow(ti.rgb, vec3(2.2))) * (.88 + .24 * g3.g), ti.a);      // single grains stray over the edge between two colours sandC = mix(sandC, sandC * vec3(.72, .60, .47), smoothstep(.12, .8, gWetS));
+        vec4 ti = texture2D(uTints, vCoat + (gG.rg - .5) * vec2(${(1.5 / W).toFixed(5)}, ${(1.5 / H).toFixed(5)})); if (ti.a > .01) sandC = mix(sandC, tinted(pow(ti.rgb, vec3(2.2))) * (.88 + .24 * g3.g), ti.a);      // single grains stray over the edge between two colours
+        sandC = mix(sandC, sandC * vec3(.72, .60, .47), smoothstep(.12, .8, gWetS) * mix(1., .55, ti.a));
         vec3 bare = diffuseColor.rgb * mix(1., .8, gWetS); vec3 c = mix(bare, sandC, gCov);
         gH = m.b * 1.5; gHon = smoothstep(.05, .13, gH) * mix(.35, 1., open); float thick = smoothstep(.05, 1.15, gH);      // honey: clothes shine through where it is thin
         vec3 tint = c * mix(vec3(1., .80, .42), vec3(.95, .50, .08), thick) + vec3(.05, .02, 0.); c = mix(c, mix(tint, ${glsl('#efa31a')}, .34 + thick * .54), gHon); diffuseColor.rgb = c;`,
-      rough: 'roughnessFactor = mix(mix(mix(.72, .2, gWetS), mix(1., .7, smoothstep(.2, .8, gWetS)), gCov), .07 + gCov * .12, gHon);',
-      bump: 'normal = bumpIt(normal, -vViewPosition, (gCov * .014 + gCov * gGr * .006 * (1. - gHon * .75) + gH * .020 * gHon) * smoothstep(15., 3., length(vViewPosition)));',
+      rough: 'roughnessFactor = mix(mix(mix(' + this.matte + ', .2, gWetS), mix(1., .7, smoothstep(.2, .8, gWetS)), gCov), .07 + gCov * .12, gHon);',
+      bump: 'normal = bumpIt(normal, -vViewPosition, (gCov * .014 + gCov * gGr * .006 * (1. - gHon * .75) + gH * .020 * gHon' + this.weave + ') * smoothstep(15., 3., length(vViewPosition)));',
       end: `${this.glow}outgoingLight += totalSpecular * gHon * 1.4 + vec3(1., .92, .72) * gloss(normal, normalize(vViewPosition)) * gHon * .6 + ${glsl('#ff9a1a')} * gHon * smoothstep(.2, 1.3, gH) * .16; outgoingLight += glint(vW) * gCov * (1. - gHon) * 2.2; outgoingLight = throughHoney(outgoingLight, vW);` });
     this.parts = PARTS.map((p, pi) => { const m = new THREE.Mesh(this.boxFor(p, pi), mat); m.castShadow = m.receiveShadow = true; m.matrixAutoUpdate = false; m.frustumCulled = false; this.scene.add(m); return m; });
     this.blink = 2;
@@ -400,7 +405,7 @@ export class Look {
     const m = this.beeM = new THREE.InstancedMesh(this.beeShape || new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ roughness: 0.8 }), P.length * 3); for (let b = 0; b < 3; b++) P.forEach((p, i) => m.setColorAt(b * P.length + i, C(p[6]))); m.castShadow = true; m.frustumCulled = false; this.scene.add(m);
   }
   drawBees(t) {
-    const m = new THREE.Matrix4(), o = new THREE.Matrix4(), P = this.beeP, at = (b, t) => { const u = t * (0.23 + b * 0.05) + b * 2.1; return [HONEY.x + Math.sin(u) * (3.6 + b * 0.8) + Math.sin(u * 2.7) * 0.5, 2.15 + b * 0.3 + Math.sin(u * 3.1) * 0.22, HONEY.z - 1 + Math.cos(u * 1.3 + b) * (3.0 + b * 0.6)]; };
+    const m = new THREE.Matrix4(), o = new THREE.Matrix4(), P = this.beeP, at = beeAt;
     for (let b = 0; b < 3; b++) { const p = at(b, t), n = at(b, t + 0.1); m.makeRotationY(Math.atan2(n[0] - p[0], n[2] - p[2])).setPosition(p[0], p[1] + Math.sin(t * 9 + b) * 0.012, p[2]); P.forEach((q, i) => { o.makeScale(q[3], q[4], q[5]); if (i > 4) o.premultiply(new THREE.Matrix4().makeRotationZ(Math.sin(t * 70 + b) * 0.6 * Math.sign(q[0]))); o.setPosition(q[0], q[1], q[2]); this.beeM.setMatrixAt(b * P.length + i, o.premultiply(m)); }); }
     this.beeM.instanceMatrix.needsUpdate = true;
   }
@@ -431,8 +436,9 @@ export class Look {
     }
     if (e.type === 'drip') this.blob(e.x, e.y, e.z, 0, -0.1, 0, 0.022 + Math.random() * 0.014);
     if (e.type === 'trickle') for (let i = 0; i < 3; i++) this.bit(0, e.x + (Math.random() - 0.5) * 0.05, e.y, e.z + (Math.random() - 0.5) * 0.05, (Math.random() - 0.5) * 0.2, 0, (Math.random() - 0.5) * 0.2, 0.024 + Math.random() * 0.014, 0.9, S[Math.random() * S.length | 0]);
-    if (e.type === 'land' && this.sim.coat.sandy > 0.05) this.spray(0, 10 + this.sim.coat.sandy * 40 | 0, e.x, 0.25, e.z, 0.3, 0.6, 0.6, 0.03, 0.7, this.shades(this.sim.coat.hue[this.sim.coat.range[4][0]]));
+    if (e.type === 'land' && this.sim.coat.sandy > 0.05) this.spray(0, 10 + this.sim.coat.sandy * 40 | 0, e.x, 0.25, e.z, 0.3, 0.6, 0.6, 0.03, 0.7, this.shades(this.sim.coat.hue[this.sim.coat.range[PART.footL || PART.legL][0]]));
     if (e.type === 'print') this.print(e);
+    if (e.type === 'fling') { if (e.what === 'honey') this.blob(e.x, e.y, e.z, e.dx * 2.2, 0.8 + Math.random(), e.dz * 2.2, 0.022 + Math.random() * 0.014); else for (let i = 0; i < 4; i++) this.bit(e.what === 'wet' ? 1 : 0, e.x, e.y, e.z, e.dx * (1.2 + Math.random() * 1.8) + (Math.random() - 0.5), 0.3 + Math.random() * 1.6, e.dz * (1.2 + Math.random() * 1.8) + (Math.random() - 0.5), e.what === 'wet' ? 0.04 : 0.03, 0.8, (e.what === 'wet' ? W : this.shades(e.hue))[Math.random() * 3 | 0]); }
     if (e.type === 'step' && e.sandy) this.spray(0, 4, e.x, 0.03, e.z, 0.15, 0.4, 0.6, 0.026, 0.4, S);
     if (e.type === 'step' && this.sim.coat.sticky > 0.05) this.thread(0, 0.12);
     if (e.type === 'splash') this.spray(1, 24 + e.speed * 10 | 0, e.x, wy, e.z, 0.4, 0.8 + e.speed * 0.2, 1.4 + e.speed * 0.45, 0.06, 1.0, W);
@@ -455,7 +461,7 @@ export class Look {
     const s = this.sim, p = s.p; uTime.value = s.time;
     this.parts.forEach((m, i) => { m.matrix.copy(s.pose.mats[i]); m.matrixWorldNeedsUpdate = true; });
     s.coat.toPixels(); this.coatTex.needsUpdate = this.tintTex.needsUpdate = true;
-    this.blink -= dt; if (this.blink < -0.12) this.blink = 1.8 + Math.random() * 3.5; this.face(this.blink < 0 && s.mood !== 'shut' ? 'shut' : s.mood);
+    this.faceNow(dt);
     const hf = s.goo.honey; if (hf.busy > -0.5) { this.honeyMesh.userData.follow(); for (let i = 0; i < hf.h.length; i++) this.honeyPx[i * 4] = Math.max(0, Math.min(255, 128 + hf.h[i] * 318.75)); this.honeyTex.needsUpdate = true; }
     if (s.goo.sand.busy > -0.5) this.sandMesh.userData.follow(); this.waterMesh.userData.follow();
     const mk = s.murk.h; const [dr, dg, db] = s.dye.map(d => d.h), px = this.murkPx; for (let i = 0; i < mk.length; i++) { const a = mk[i], q = i * 4; if (a > 0.004) { px[q] = dr[i] / a * 255; px[q + 1] = dg[i] / a * 255; px[q + 2] = db[i] / a * 255; } px[q + 3] = a * 255; } this.murkTex.needsUpdate = true;

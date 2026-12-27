@@ -69,6 +69,7 @@ const SOUNDS = {
   stroke() { hiss('bandpass', 1300, 2600, 0.28, 0.35, 0.8); for (let i = 0; i < 3; i++) blip(rnd(500, 900), 0.1 + i * 0.06, 0.06); },
   jump(e) { tone('triangle', 230, 430, 0.12, 0.16); if (e.wet) hiss('bandpass', 1500, 2500, 0.18, 0.2, 1); },
   land(e) { tone('sine', 120, 55, 0.12, Math.min(0.5, e.speed * 0.06)); hiss('lowpass', 900, 250, 0.1, 0.22); },
+  shake(e) { for (let i = 0; i < 9; i++) { hiss('bandpass', rnd(700, 1100), rnd(1300, 1900), 0.07, 0.10, 1.2, i * 0.115); if (e.sandy) sift(2400, 3600, 0.09, 0.8, i * 0.115); if (e.honey) blip(rnd(260, 420), i * 0.115, 0.03); } },
   slip() { hiss('lowpass', 1500, 130, 1.1, 0.5); sift(2600, 700, 1.0, 1.1); tone('sine', 320, 60, 1.0, 0.35); },
   arrive() { for (let i = 0; i < 9; i++) bell(12 - i, 0.05, 0.25 + i * 0.13); hiss('highpass', 5200, 2600, 1.6, 0.05); },
   thud() { tone('sine', 110, 48, 0.2, 0.55); sift(2400, 1200, 0.45, 1.2); bell(0, 0.10, 0.08); bell(2, 0.08, 0.16); },

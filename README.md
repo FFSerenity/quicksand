@@ -37,6 +37,8 @@ Open the game with `?tune` at the end of the address for sliders, separate ones 
 | `src/config.js` | every number that decides the feel |
 | `src/world.js` | the shape of the pools and the ground |
 | `src/sim.js` | the rules: walking, sinking, heaving, floating |
+| `src/pose.js` | how the painted girl moves: steps, jumps, idling, shaking off sand, where she looks |
+| `src/outfit.js` | what is sewn onto her clothes |
 | `src/body.js` | the character's parts and poses, and the coat of sand, honey and water on her, with its colours |
 | `src/field.js` | the moving surface of the honey, the sand and the water |
 | `src/look.js` | everything you see |

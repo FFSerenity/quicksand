@@ -127,6 +127,7 @@ function frame(now) {
   advance(dt); look.draw(dt, cam);
 }
 function advance(dt) {
+  sim.viewer = cam.pos;
   const n = dt > 1 / 45 ? 2 : 1, i = input(); for (let k = 0; k < n; k++) { for (const e of sim.step(dt / n, i)) { look.happened(e); snd.play(e); story(e); if (e.type === 'heave' || e.type === 'pop') stuckFor = 0; } i.jump = false; }
   stuckFor = sim.p.goo > 0.5 ? stuckFor + dt : 0; jb.classList.toggle('hint', stuckFor > 2.2 || !!(sim.cannon && sim.cannon.phase === 'aim' && sim.cannon.t > 0.6));
   snd.hum(dt, sim); follow(dt);

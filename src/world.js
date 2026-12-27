@@ -93,6 +93,9 @@ export const CAVE = PAINTED ? (() => {
     shut: (x, y, z) => Math.hypot(x, z) > reach(Math.atan2(z, x), y) - 2.4 || y < ground(x, z) + 0.4 || y > ceiling(x, z) - 2.2 };
 })() : null;
 
+// Where bee number b is at time t: they are drawn there, and she looks at them.
+export const beeAt = (b, t) => { const u = t * (0.23 + b * 0.05) + b * 2.1; return [HONEY.x + Math.sin(u) * (3.6 + b * 0.8) + Math.sin(u * 2.7) * 0.5, 2.15 + b * 0.3 + Math.sin(u * 3.1) * 0.22, HONEY.z - 1 + Math.cos(u * 1.3 + b) * (3.0 + b * 0.6)]; };
+
 // Things she can't walk through
 export const TREES = [
   ...(PAINTED ? [{ x: -8.4, z: -3.2, h: 3.4, s: 1.15 }, { x: 1.6, z: -14.6, h: 2.8, s: 1.0 }] : [{ x: -3.9, z: -7.2, h: 3.4, s: 1.15 }, { x: 0.2, z: -12.6, h: 2.8, s: 1.0 }]), PAINTED ? { x: 9.6, z: -14.9, h: 3.2, s: 1.1 } : { x: 14.6, z: -9.6, h: 3.2, s: 1.1 },
